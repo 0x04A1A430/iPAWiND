@@ -371,10 +371,8 @@ async def on_bundle_id_non_text(message: Message, state: FSMContext) -> None:
 # IPA upload + signing
 # --------------------------------------------------------------------------- #
 
-_DRAFT_BAR_LEN = 14
-_DRAFT_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-# 10 distinct signing statuses; each signing shows 3-4 random ones in sequence.
+# 10 distinct signing statuses; each signing shows 3-4 random ones in sequence,
+# each held for 3-5 seconds.
 _DRAFT_STAGES: dict[str, list[str]] = {
     "ru": [
         "проверяем подпись ipa…",
@@ -403,23 +401,20 @@ _DRAFT_STAGES: dict[str, list[str]] = {
 }
 
 
-def _pick_draft_stages(uid: int) -> list[str]:
+def _pick_draft_schedule(uid: int) -> list[tuple[str, float]]:
     lang = (db.get_lang(uid) or "en").lower()
     stages = _DRAFT_STAGES.get(lang, _DRAFT_STAGES["en"])
     rng = secrets.SystemRandom()
-    return rng.sample(stages, rng.randint(3, 4))
+    chosen = rng.sample(stages, rng.randint(3, 4))
+    return [(status, rng.uniform(3.0, 5.0)) for status in chosen]
 
 
-def _draft_text(uid: int, filename: str, elapsed: float, frame: int, status: str) -> str:
+def _draft_text(uid: int, filename: str, percent: int, status: str) -> str:
     name = ui.h(filename[:64] or "app.ipa")
-    ratio = min(0.95, elapsed / max(config.SIGN_MIN_SECONDS, 0.1))
-    filled = int(ratio * _DRAFT_BAR_LEN)
-    bar = "█" * filled + "░" * (_DRAFT_BAR_LEN - filled)
-    spinner = _DRAFT_FRAMES[frame % len(_DRAFT_FRAMES)]
     return (
         f"<b>{ui.emoji('bolt', '⚡')} {ui.h(status)}</b>\n"
         f"<blockquote>{name}</blockquote>\n"
-        f"<code>{spinner} {bar} {int(ratio * 100)}%</code>"
+        f"<code>{percent}%</code>"
     )
 
 
@@ -428,9 +423,9 @@ async def _sign_with_draft(
 ):
     """Run signing and stream sendMessageDraft in private chats.
 
-    The signing stage is kept visible for at least SIGN_MIN_SECONDS so the
-    draft animation can be seen even when zsign finishes almost instantly.
-    Three or four random statuses from _DRAFT_STAGES are shown per signing.
+    Three or four random statuses from _DRAFT_STAGES are shown per signing,
+    each held for 3-5 seconds; the total wait keeps the drafting visible even
+    when zsign finishes almost instantly. Only the percentage is shown.
     """
     started = time.monotonic()
     task = asyncio.create_task(coro)
@@ -438,32 +433,35 @@ async def _sign_with_draft(
         return await task
 
     draft_id = secrets.randbelow(2**31 - 1) + 1
-    stages = _pick_draft_stages(uid)
-    slot = max(config.SIGN_MIN_SECONDS, 0.1) / len(stages)
-    frame = 0
+    schedule = _pick_draft_schedule(uid)
+    total = max(0.1, sum(duration for _, duration in schedule))
     draft_ok = True
     try:
         while True:
             elapsed = time.monotonic() - started
-            if task.done() and elapsed >= config.SIGN_MIN_SECONDS:
+            if task.done() and elapsed >= total:
                 break
             if draft_ok:
-                stage_idx = min(len(stages) - 1, int(elapsed / slot))
+                status = schedule[-1][0]
+                acc = 0.0
+                for stage, duration in schedule:
+                    acc += duration
+                    if elapsed < acc:
+                        status = stage
+                        break
+                percent = min(100, int(elapsed / total * 100))
                 try:
                     await bot.send_message_draft(
                         chat_id=uid,
                         draft_id=draft_id,
-                        text=_draft_text(
-                            uid, filename, elapsed, frame, stages[stage_idx]
-                        ),
+                        text=_draft_text(uid, filename, percent, status),
                         parse_mode="HTML",
                     )
                 except Exception as exc:  # noqa: BLE001 - draft is best-effort
                     draft_ok = False
                     log.debug("sendMessageDraft failed: %s", exc)
-            frame += 1
             if task.done():
-                remaining = config.SIGN_MIN_SECONDS - (time.monotonic() - started)
+                remaining = total - (time.monotonic() - started)
                 await asyncio.sleep(max(0.05, min(0.5, remaining)))
             else:
                 await asyncio.sleep(0.7)

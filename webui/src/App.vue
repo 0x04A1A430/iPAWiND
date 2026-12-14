@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted } from "vue";
+import { onMounted, ref } from "vue";
 import { ArrowDownToLine } from "@lucide/vue";
 import { tsParticles } from "@tsparticles/engine";
 import { loadSlim } from "@tsparticles/slim";
@@ -10,6 +10,7 @@ const app = {
   appName: raw.appName || "App",
   installUrl: raw.installUrl || "#",
 };
+const hint = ref("");
 
 function reducedMotion() {
   return (
@@ -31,7 +32,7 @@ async function initParticles() {
         background: { color: "transparent" },
         particles: {
           number: { value: 90, density: { enable: true } },
-          color: { value: ["#ffffff", "#c7c7d1", "#8f8f9c"] },
+          color: { value: ["#ffffff", "#b9a8ff", "#7ee8ff"] },
           shape: { type: "circle" },
           opacity: {
             value: { min: 0.16, max: 0.62 },
@@ -41,8 +42,8 @@ async function initParticles() {
           links: {
             enable: true,
             distance: 155,
-            color: "#8a8a99",
-            opacity: 0.24,
+            color: "#9f8cff",
+            opacity: 0.18,
             width: 0.65,
             triangles: { enable: false },
           },
@@ -97,17 +98,45 @@ function playIntro() {
 
 function isIOS() {
   const ua = navigator.userAgent || "";
-  return /iPhone|iPad|iPod/i.test(ua);
+  return (
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
-function isInAppBrowser() {
+function isTelegramWebApp() {
+  const wa = window.Telegram && window.Telegram.WebApp;
+  return Boolean(
+    wa &&
+      typeof wa.openLink === "function" &&
+      (wa.initData || (wa.platform && wa.platform !== "unknown"))
+  );
+}
+
+function isRealSafari() {
+  if (!isIOS()) return false;
   const ua = navigator.userAgent || "";
   return (
-    /Telegram/i.test(ua) ||
-    Boolean(window.TelegramWebviewProxy) ||
-    Boolean(window.Telegram && window.Telegram.WebApp) ||
-    !/Safari\//.test(ua)
+    /Safari\//.test(ua) &&
+    !/Telegram/i.test(ua) &&
+    !/(CriOS|FxiOS|EdgiOS|OPiOS|YaBrowser|DuckDuckGo|GSA)\//i.test(ua) &&
+    !window.TelegramWebviewProxy &&
+    !isTelegramWebApp()
   );
+}
+
+function externalPageUrl() {
+  return `${window.location.origin}${window.location.pathname}?auto=1`;
+}
+
+function handoffToSafari() {
+  hint.value = "opening safari…";
+  window.location.href = `x-safari-${externalPageUrl()}`;
+  window.setTimeout(() => {
+    if (!document.hidden) {
+      hint.value = "if safari didn't open, tap ··· and choose open in browser";
+    }
+  }, 1500);
 }
 
 function onInstallPress() {
@@ -121,28 +150,58 @@ function onInstallPress() {
 
 function onInstallClick(event) {
   onInstallPress();
-  // iOS WebViews (including Telegram's in-app browser) swallow itms-services://.
-  // Hop to real Safari via the x-safari-https scheme, then install there.
-  if (isIOS() && isInAppBrowser()) {
+
+  if (!isIOS()) {
     event.preventDefault();
-    const target = new URL(window.location.href);
-    target.searchParams.set("auto", "1");
-    window.location.href = `x-safari-${target.toString()}`;
+    hint.value = "installation is available on iphone / ipad in safari";
+    return;
+  }
+
+  // Telegram Mini App: openLink(id) opens the system browser on iOS.
+  if (isTelegramWebApp()) {
+    event.preventDefault();
+    hint.value = "opening safari…";
+    try {
+      window.Telegram.WebApp.openLink(externalPageUrl());
+    } catch (err) {
+      console.warn("Telegram openLink failed", err);
+      handoffToSafari();
+      return;
+    }
+    window.setTimeout(() => {
+      if (!document.hidden) {
+        hint.value = "if safari didn't open, tap ··· and choose open in browser";
+      }
+    }, 1500);
+    return;
+  }
+
+  // Other iOS in-app browsers (Telegram webview, Chrome iOS, etc.) swallow
+  // itms-services:// — hop to real Safari via the x-safari-https scheme.
+  if (!isRealSafari()) {
+    event.preventDefault();
+    handoffToSafari();
   }
 }
 
 onMounted(async () => {
   document.title = `${app.appName} - install`;
+  try {
+    window.Telegram?.WebApp?.ready?.();
+  } catch (err) {
+    console.warn("Telegram WebApp ready failed", err);
+  }
   await initParticles();
   playIntro();
 
   // Opened in Safari after the in-app hand-off: continue the install automatically.
   try {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("auto") === "1" && isIOS() && !isInAppBrowser()) {
+    if (params.get("auto") === "1" && isIOS() && isRealSafari()) {
+      hint.value = "starting installation…";
       window.setTimeout(() => {
         window.location.href = app.installUrl;
-      }, 250);
+      }, 300);
     }
   } catch (err) {
     console.warn("auto-install failed", err);
@@ -152,6 +211,12 @@ onMounted(async () => {
 
 <template>
   <div class="page">
+    <div class="bg" aria-hidden="true">
+      <span class="blob blob-a"></span>
+      <span class="blob blob-b"></span>
+      <span class="blob blob-c"></span>
+      <span class="grid"></span>
+    </div>
     <div id="tsparticles" class="particles" aria-hidden="true"></div>
     <div class="vignette" aria-hidden="true"></div>
 
@@ -168,6 +233,7 @@ onMounted(async () => {
         <ArrowDownToLine :size="17" :stroke-width="2.2" aria-hidden="true" />
         install
       </a>
+      <p v-if="hint" class="hint">{{ hint }}</p>
     </main>
   </div>
 </template>

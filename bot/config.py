@@ -19,7 +19,6 @@ ADMIN_IDS = {
     if x.strip()
 }
 MAX_IPA_SIZE = int(os.getenv("MAX_IPA_SIZE", "324288000") or 324288000)
-SIGN_MIN_SECONDS = float(os.getenv("SIGN_MIN_SECONDS", "15") or 15)
 
 DOWNLOAD_DIR = DATA_DIR / "uploads"
 CERTS_DIR = DATA_DIR / "certs"
