@@ -8,6 +8,7 @@ import { animate, stagger } from "animejs";
 const raw = window.__IPAWIND__ || {};
 const app = {
   appName: raw.appName || "App",
+  bundleId: raw.bundleId || "",
   installUrl: raw.installUrl || "#",
 };
 
@@ -206,6 +207,7 @@ onMounted(async () => {
 
     <main class="card">
       <h1 class="reveal">{{ app.appName }}</h1>
+      <p v-if="app.bundleId" class="bundle reveal">{{ app.bundleId }}</p>
       <a
         id="install-btn"
         class="install reveal"
