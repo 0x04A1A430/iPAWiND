@@ -85,11 +85,13 @@ def h(text: Any) -> str:
 
 
 def emoji(name: str, fallback: str = "") -> str:
-    """Custom emoji tag: <tg-emoji emoji-id="...">fallback</tg-emoji>."""
-    emoji_id = ICONS.get(name)
-    if not emoji_id:
-        return h(fallback)
-    return f'<tg-emoji emoji-id="{emoji_id}">{h(fallback or _FALLBACK_EMOJI)}</tg-emoji>'
+    """Plain escaped emoji for message text.
+
+    Telegram only accepts ``<tg-emoji>`` entities when the bot owner has
+    Telegram Premium or a Fragment username; otherwise the Bot API rejects the
+    whole message with ENTITY_TEXT_INVALID. Button icons (ICONS) are unaffected.
+    """
+    return h(fallback or _FALLBACK_EMOJI)
 
 
 def btn(
