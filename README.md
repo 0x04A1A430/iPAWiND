@@ -129,12 +129,14 @@ bot/
 ├── strings.py         # en/ru localization
 ├── states.py          # FSM states
 └── handlers/          # main menu, certificates, signing, checks
+deploy/
+├── nginx/default.conf # TLS vhost for sign.* and static /web
+└── init-ca.sh         # local CA bundle bootstrap for the cert checker
 tools/
 ├── zsign              # signing binary (Linux x86_64, v1.1.3)
 └── checker/           # Node.js certificate validator + CA fetcher
-nginx/default.conf     # TLS vhost for sign.* and static /web
 Dockerfile             # multi-stage: Node LTS + python:3.14-slim-trixie
-docker-compose.yml     # api + redis + bot + nginx
+docker-compose.yml     # api + db (redis) + bot + nginx
 ```
 
 ## Security notes

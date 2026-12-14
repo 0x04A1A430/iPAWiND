@@ -6,3 +6,5 @@ data
 web
 deploy
 bot.log
+CA-PEM
+node_modules

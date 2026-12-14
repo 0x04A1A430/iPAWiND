@@ -5,9 +5,10 @@ const https = require("https");
 const { execFileSync } = require("child_process");
 
 // Apple's WWDR intermediate certificates. The first one (A) lives under a
-// different path on Apple's site than G2..G6.
+// different path on Apple's site than G2..G6; the query string avoids the 401
+// returned for the bare developer.apple.com URL by some edge nodes.
 const CERT_BASE_URLS = {
-  AppleWWDRCA: "https://developer.apple.com/certificationauthority/AppleWWDRCA.cer",
+  AppleWWDRCA: "https://developer.apple.com/certificationauthority/AppleWWDRCA.cer?x=1",
 };
 const certs = ["AppleWWDRCA", "AppleWWDRCAG2", "AppleWWDRCAG3", "AppleWWDRCAG4", "AppleWWDRCAG5", "AppleWWDRCAG6"];
 
@@ -15,7 +16,7 @@ const caDir = path.resolve(process.cwd(), "CA-PEM");
 
 const download = (url, redirectsLeft = 5) =>
   new Promise((resolve, reject) => {
-    const req = https.get(url, (res) => {
+    const req = https.get(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; iPAWiND)" } }, (res) => {
       const { statusCode, headers } = res;
       if ([301, 302, 303, 307, 308].includes(statusCode) && headers.location && redirectsLeft > 0) {
         res.resume();
