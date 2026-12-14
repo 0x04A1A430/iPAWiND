@@ -152,7 +152,12 @@ def _status_text(uid: int, key: str) -> str:
 
 
 def _done_card(
-    uid: int, app_name: str, bundle_id: str, version: str, install_url: str
+    uid: int,
+    app_name: str,
+    bundle_id: str,
+    version: str,
+    install_url: str,
+    use_web_app: bool = True,
 ) -> tuple[str, InlineKeyboardMarkup]:
     body = strings.get(
         "sign_done_body",
@@ -166,8 +171,15 @@ def _done_card(
         f"<b>{ui.emoji('check', '✅')} {ui.h(strings.get('sign_done_title', uid))}</b>\n"
         f"<blockquote>{body}</blockquote>"
     )
+    install_btn = ui.btn(
+        strings.get("btn_install", uid),
+        web_app=install_url if use_web_app else None,
+        url=None if use_web_app else install_url,
+        style=ui.STYLE_SUCCESS,
+        icon="download",
+    )
     kb = ui.markup(
-        [ui.btn(strings.get("btn_install", uid), url=install_url, style=ui.STYLE_SUCCESS, icon="download")],
+        [install_btn],
         [ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")],
     )
     return text, kb
@@ -429,7 +441,15 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
         if not install_url:
             raise _FlowError("publisher returned no install url")
 
-        text, kb = _done_card(uid, app_name, signed_bundle, version, install_url)
+        chat_type = str((panel or {}).get("chat_type") or message.chat.type or "private")
+        text, kb = _done_card(
+            uid,
+            app_name,
+            signed_bundle,
+            version,
+            install_url,
+            use_web_app=(chat_type == "private"),
+        )
         await ui.reset_state(state)
         await ui.edit_panel(bot, panel, uid, text, kb)
     except Exception as exc:

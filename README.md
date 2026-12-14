@@ -25,7 +25,7 @@ A self-hosted Telegram bot that re-signs `.ipa` files with your own Apple develo
 - **Certificate manager** — upload `.p12` + `.mobileprovision` once, then reuse them. Passwords are validated and never echoed back.
 - **Certificate checker** — validates the `.p12` password, reads the certificate name/expiry, and checks Apple OCSP status (signed / revoked).
 - **Fast local signing** — powered by [zsign](https://github.com/zhlynn/zsign) `v1.1.3`; no Mac or Xcode required.
-- **OTA distribution** — generates an `itms-services://` manifest (`.plist`) and a mobile-friendly install page automatically.
+- **OTA distribution** — generates an `itms-services://` manifest (`.plist`) and a minimal near-black install page that opens inside Telegram's in-app browser (Web App button) with a direct URL fallback for groups.
 - **Local Bot API server** — supports uploads up to 2 GB via `telegram-bot-api`, bypassing the 20 MB cloud limit.
 - **Self-contained storage** — signed builds and install pages live on your own server; no R2 bucket or external shortener required.
 - **Two languages out of the box** — English and Russian (`/lang`).

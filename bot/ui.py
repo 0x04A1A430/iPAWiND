@@ -23,6 +23,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     LinkPreviewOptions,
     Message,
+    WebAppInfo,
 )
 
 from bot import config
@@ -97,8 +98,12 @@ def btn(
     url: str | None = None,
     style: str | None = None,
     icon: str | None = None,
+    web_app: str | None = None,
 ) -> InlineKeyboardButton:
-    """Inline button with optional style (primary/success/danger) and icon."""
+    """Inline button with optional style (primary/success/danger) and icon.
+
+    Pass `web_app` to open the URL in Telegram's built-in web app browser.
+    """
     icon_id: str | None = None
     if icon:
         icon_id = ICONS.get(icon)
@@ -108,6 +113,7 @@ def btn(
         text=text,
         callback_data=callback_data,
         url=url,
+        web_app=WebAppInfo(url=web_app) if web_app else None,
         style=style,
         icon_custom_emoji_id=icon_id,
     )

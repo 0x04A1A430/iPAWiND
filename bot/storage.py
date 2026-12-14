@@ -14,36 +14,123 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#050506">
+<meta name="color-scheme" content="dark">
 <title>{title} - Install</title>
-<meta http-equiv="refresh" content="1;url={redirect_url}">
 <style>
-  html, body {{ margin: 0; height: 100%; background: #0e1116; color: #e8edf4;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-  .wrap {{ min-height: 100%; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; padding: 24px; box-sizing: border-box; text-align: center; }}
-  .card {{ width: 100%; max-width: 420px; background: #161b23; border: 1px solid #252d3a;
-    border-radius: 18px; padding: 28px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.45); }}
-  h1 {{ font-size: 20px; margin: 0 0 6px; word-break: break-word; }}
-  p {{ font-size: 14px; color: #9aa7b8; margin: 0 0 22px; }}
-  a.btn {{ display: block; width: 100%; box-sizing: border-box; padding: 15px 18px;
-    border-radius: 12px; background: #2f81f7; color: #fff; font-size: 17px; font-weight: 600;
-    text-decoration: none; margin-bottom: 14px; }}
-  a.btn:active {{ background: #2468c9; }}
-  a.link {{ color: #7aa7e8; font-size: 13px; text-decoration: underline; word-break: break-all; }}
+  :root {{
+    --bg: #050506;
+    --panel: #0c0c0e;
+    --line: #1b1b1f;
+    --text: #f2f2f3;
+    --muted: #7d7d85;
+    --soft: #d4d4d8;
+    --ok: #8ee6b0;
+  }}
+  * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
+  html, body {{ margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased; overflow-x: hidden; }}
+  .bg {{ position: fixed; inset: -4%; pointer-events: none;
+    background:
+      radial-gradient(ellipse 70% 45% at 50% 0%, #17171b 0%, rgba(5,5,6,0) 70%),
+      radial-gradient(ellipse 60% 40% at 85% 100%, #111114 0%, rgba(5,5,6,0) 70%);
+    animation: drift 14s ease-in-out infinite alternate; }}
+  .wrap {{ position: relative; min-height: 100vh; min-height: 100dvh; display: flex;
+    align-items: center; justify-content: center;
+    padding: calc(22px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom)); }}
+  .card {{ width: 100%; max-width: 400px; background: linear-gradient(180deg, rgba(15,15,18,.96), rgba(9,9,11,.97));
+    border: 1px solid var(--line); border-radius: 26px; padding: 26px 22px 22px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.04);
+    animation: rise .6s cubic-bezier(.2,.7,.2,1) both; }}
+  .icon {{ width: 58px; height: 58px; border-radius: 18px; display: grid; place-items: center;
+    background: #121216; border: 1px solid #202026; margin-bottom: 18px;
+    animation: pop .5s .08s cubic-bezier(.2,.7,.2,1) both; }}
+  .icon svg {{ width: 26px; height: 26px; }}
+  .eyebrow {{ margin: 0 0 7px; color: #6f6f78; font-size: 10.5px; letter-spacing: .12em;
+    text-transform: uppercase; }}
+  h1 {{ font-size: 23px; line-height: 1.2; margin: 0 0 8px; font-weight: 650;
+    letter-spacing: -.02em; word-break: break-word; }}
+  .sub {{ color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 0 18px; }}
+  .meta {{ border: 1px solid var(--line); background: #08080a; border-radius: 16px;
+    padding: 2px 14px; margin: 0 0 20px; }}
+  .row {{ display: flex; justify-content: space-between; gap: 14px; padding: 10px 0;
+    border-bottom: 1px solid #151518; font-size: 12.5px; line-height: 1.35; }}
+  .row:last-child {{ border-bottom: 0; }}
+  .row .k {{ color: var(--muted); flex: 0 0 auto; }}
+  .row .v {{ color: var(--soft); text-align: right; word-break: break-word;
+    font-variant-numeric: tabular-nums; }}
+  .status {{ display: inline-flex; align-items: center; gap: 6px; }}
+  .dot {{ width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+    box-shadow: 0 0 0 0 rgba(142,230,176,.35); animation: pulse 2.6s ease-out infinite; }}
+  .install {{ position: relative; display: flex; align-items: center; justify-content: center;
+    gap: 8px; width: 100%; border: 0; border-radius: 15px; padding: 15px 16px;
+    background: #f4f4f5; color: #09090b; font-family: inherit; font-size: 15.5px; font-weight: 650;
+    cursor: pointer; overflow: hidden; transition: transform .15s ease, background .2s ease;
+    animation: rise .5s .16s cubic-bezier(.2,.7,.2,1) both; }}
+  .install::after {{ content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(110deg, transparent 25%, rgba(255,255,255,.65) 50%, transparent 75%);
+    transform: translateX(-110%); animation: sheen 3.4s ease-in-out 1.1s infinite; }}
+  .install:active {{ transform: scale(.975); background: #e4e4e7; }}
+  .install svg {{ width: 17px; height: 17px; }}
+  .link {{ display: block; text-align: center; margin-top: 14px; color: #6f6f78;
+    font-size: 12.5px; text-decoration: none; transition: color .2s ease; }}
+  .link:hover, .link:active {{ color: #c4c4ca; }}
+  .foot {{ margin: 16px 0 0; text-align: center; color: #4d4d55; font-size: 11px; }}
+  @keyframes rise {{ from {{ opacity: 0; transform: translateY(12px); }}
+    to {{ opacity: 1; transform: translateY(0); }} }}
+  @keyframes pop {{ from {{ opacity: 0; transform: scale(.9); }}
+    to {{ opacity: 1; transform: scale(1); }} }}
+  @keyframes drift {{ from {{ transform: translate3d(0,-1.5%,0) scale(1.02); }}
+    to {{ transform: translate3d(0,1.5%,0) scale(1.05); }} }}
+  @keyframes sheen {{ 0%,55% {{ transform: translateX(-110%); }}
+    85%,100% {{ transform: translateX(110%); }} }}
+  @keyframes pulse {{ 0% {{ box-shadow: 0 0 0 0 rgba(142,230,176,.35); }}
+    70% {{ box-shadow: 0 0 0 7px rgba(142,230,176,0); }}
+    100% {{ box-shadow: 0 0 0 0 rgba(142,230,176,0); }} }}
+  @media (prefers-reduced-motion: reduce) {{
+    *, *::before, *::after {{ animation: none !important; transition: none !important; }}
+  }}
 </style>
 </head>
 <body>
+<div class="bg"></div>
 <div class="wrap">
-  <div class="card">
+  <main class="card">
+    <div class="icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#f2f2f3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+      </svg>
+    </div>
+    <p class="eyebrow">Signed build</p>
     <h1>{title}</h1>
-    <p>Redirecting to the install dialog&hellip; If nothing happens, tap the button.</p>
-    <a class="btn" href="{redirect_url}">Install</a>
-    <a class="link" href="{ipa_url}">Direct IPA download</a>
-  </div>
+    <p class="sub">Ready to install on your device.</p>
+    <div class="meta">
+      <div class="row"><span class="k">Bundle ID</span><span class="v">{bundle_id}</span></div>
+      <div class="row"><span class="k">Version</span><span class="v">{version}</span></div>
+      <div class="row"><span class="k">Size</span><span class="v">{size}</span></div>
+      <div class="row"><span class="k">Status</span><span class="v status"><span class="dot"></span>Signed</span></div>
+    </div>
+    <button class="install" id="install" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/>
+      </svg>
+      Install
+    </button>
+    <a class="link" href="{ipa_url}">Download IPA</a>
+    <p class="foot">If installation does not start, tap Install again.</p>
+  </main>
 </div>
 <script>
-  setTimeout(function () {{ window.location.href = {redirect_js}; }}, 300);
+  (function () {{
+    var target = {redirect_js};
+    var button = document.getElementById("install");
+    button.addEventListener("click", function () {{
+      button.style.transform = "scale(.97)";
+      window.setTimeout(function () {{ button.style.transform = ""; }}, 140);
+      window.location.href = target;
+    }});
+  }})();
 </script>
 </body>
 </html>
@@ -79,6 +166,15 @@ def _atomic_copy(src: Path, dest: Path) -> None:
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def _size_label(num_bytes: int | float) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"
 
 
 def publish_signed_ipa(
@@ -126,6 +222,9 @@ def publish_signed_ipa(
     )
     page = _PAGE_TEMPLATE.format(
         title=html.escape(app_name),
+        bundle_id=html.escape(bundle_id),
+        version=html.escape(version),
+        size=html.escape(_size_label(ipa_path.stat().st_size)),
         redirect_url=html.escape(redirect_url, quote=True),
         # JSON string literal for inline <script>; only "</" needs escaping there.
         redirect_js=json.dumps(redirect_url).replace("</", "<\\/"),
