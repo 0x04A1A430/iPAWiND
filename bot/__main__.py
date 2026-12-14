@@ -14,6 +14,7 @@ from aiogram.types import BotCommand
 from bot.db import init_db
 from bot.handlers import routers
 from bot.loader import bot, dp
+from bot.middlewares import DeleteUserMessagesMiddleware
 from bot.storage import ensure_dirs
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ def main() -> None:
     )
     ensure_dirs()
     init_db()
+    dp.message.outer_middleware(DeleteUserMessagesMiddleware())
     _register_routers()
     dp.startup.register(_on_startup)
     asyncio.run(dp.start_polling(bot))
