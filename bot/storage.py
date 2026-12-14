@@ -31,17 +31,37 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
   html, body {{ margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased; overflow-x: hidden; }}
-  .bg {{ position: fixed; inset: -4%; pointer-events: none;
-    background:
-      radial-gradient(ellipse 70% 45% at 50% 0%, #17171b 0%, rgba(5,5,6,0) 70%),
-      radial-gradient(ellipse 60% 40% at 85% 100%, #111114 0%, rgba(5,5,6,0) 70%);
-    animation: drift 14s ease-in-out infinite alternate; }}
+  .bg {{ position: fixed; inset: 0; overflow: hidden; pointer-events: none; }}
+  .orb {{ position: absolute; border-radius: 50%; filter: blur(72px); opacity: .7;
+    will-change: transform; }}
+  .o1 {{ width: 72vw; height: 72vw; max-width: 540px; max-height: 540px;
+    left: -18%; top: -22%;
+    background: radial-gradient(circle at 35% 35%, #2a2c38 0%, rgba(8,8,10,0) 68%);
+    animation: orb1 19s ease-in-out infinite alternate; }}
+  .o2 {{ width: 66vw; height: 66vw; max-width: 480px; max-height: 480px;
+    right: -22%; top: 18%;
+    background: radial-gradient(circle at 55% 45%, #1b2429 0%, rgba(8,8,10,0) 68%);
+    animation: orb2 24s ease-in-out infinite alternate; }}
+  .o3 {{ width: 62vw; height: 62vw; max-width: 440px; max-height: 440px;
+    left: 12%; bottom: -28%;
+    background: radial-gradient(circle at 50% 50%, #211d1c 0%, rgba(8,8,10,0) 68%);
+    animation: orb3 28s ease-in-out infinite alternate; }}
+  .grid {{ position: absolute; inset: -30px 0 0 0;
+    background-image: radial-gradient(rgba(255,255,255,.065) .6px, transparent .6px);
+    background-size: 26px 26px;
+    -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, rgba(0,0,0,.8), transparent 78%);
+    mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, rgba(0,0,0,.8), transparent 78%);
+    animation: gridDrift 32s linear infinite; }}
+  .glow {{ position: absolute; width: 1px; height: 1px; border-radius: 50%; top: 50%; left: 50%;
+    box-shadow: 0 0 140px 90px rgba(255,255,255,.035);
+    animation: breathe 9s ease-in-out infinite alternate; }}
   .wrap {{ position: relative; min-height: 100vh; min-height: 100dvh; display: flex;
     align-items: center; justify-content: center;
     padding: calc(22px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom)); }}
-  .card {{ width: 100%; max-width: 400px; background: linear-gradient(180deg, rgba(15,15,18,.96), rgba(9,9,11,.97));
-    border: 1px solid var(--line); border-radius: 26px; padding: 26px 22px 22px;
-    box-shadow: 0 24px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.04);
+  .card {{ width: 100%; max-width: 400px; background: linear-gradient(180deg, rgba(15,15,18,.84), rgba(9,9,11,.92));
+    -webkit-backdrop-filter: blur(18px) saturate(115%); backdrop-filter: blur(18px) saturate(115%);
+    border: 1px solid rgba(255,255,255,.065); border-radius: 26px; padding: 26px 22px 22px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.045);
     animation: rise .6s cubic-bezier(.2,.7,.2,1) both; }}
   .icon {{ width: 58px; height: 58px; border-radius: 18px; display: grid; place-items: center;
     background: #121216; border: 1px solid #202026; margin-bottom: 18px;
@@ -81,8 +101,15 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
     to {{ opacity: 1; transform: translateY(0); }} }}
   @keyframes pop {{ from {{ opacity: 0; transform: scale(.9); }}
     to {{ opacity: 1; transform: scale(1); }} }}
-  @keyframes drift {{ from {{ transform: translate3d(0,-1.5%,0) scale(1.02); }}
-    to {{ transform: translate3d(0,1.5%,0) scale(1.05); }} }}
+  @keyframes orb1 {{ from {{ transform: translate3d(-5%,-4%,0) scale(1); }}
+    to {{ transform: translate3d(11%,9%,0) scale(1.16); }} }}
+  @keyframes orb2 {{ from {{ transform: translate3d(5%,4%,0) scale(1.08); }}
+    to {{ transform: translate3d(-11%,-8%,0) scale(.95); }} }}
+  @keyframes orb3 {{ from {{ transform: translate3d(-4%,5%,0) scale(.98); }}
+    to {{ transform: translate3d(8%,-9%,0) scale(1.12); }} }}
+  @keyframes gridDrift {{ to {{ transform: translate3d(0,-26px,0); }} }}
+  @keyframes breathe {{ from {{ opacity: .55; transform: translate(-50%,-50%) scale(.9); }}
+    to {{ opacity: 1; transform: translate(-50%,-50%) scale(1.25); }} }}
   @keyframes sheen {{ 0%,55% {{ transform: translateX(-110%); }}
     85%,100% {{ transform: translateX(110%); }} }}
   @keyframes pulse {{ 0% {{ box-shadow: 0 0 0 0 rgba(142,230,176,.35); }}
@@ -94,7 +121,13 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="bg"></div>
+<div class="bg" aria-hidden="true">
+  <span class="orb o1"></span>
+  <span class="orb o2"></span>
+  <span class="orb o3"></span>
+  <span class="grid"></span>
+  <span class="glow"></span>
+</div>
 <div class="wrap">
   <main class="card">
     <div class="icon">
