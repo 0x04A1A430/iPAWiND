@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
-from aiogram.types import Message, TelegramObject
+from aiogram.types import Message, ReactionTypeCustomEmoji, TelegramObject
 
 log = logging.getLogger(__name__)
 
+REACTION_CUSTOM_EMOJI_ID = "5825794181183836432"
+DELETE_DELAY_SECONDS = 4.0
+
 
 class DeleteUserMessagesMiddleware(BaseMiddleware):
-    """Delete incoming non-command user messages after the handler finishes.
+    """Clean up incoming non-command user messages.
 
-    Commands (text starting with "/") are kept so the chat history stays usable;
-    uploaded files, passwords and other input messages are cleaned up so the
-    bot chat does not turn into a dump. In groups the bot may lack permission
-    to delete messages; those errors are ignored.
+    When a user sends a file or writes a non-command message, the bot reacts
+    with a custom emoji and removes the message a few seconds later. Commands
+    (text starting with "/") are kept so the chat history stays usable. In
+    groups the bot may lack permission to react or delete; those errors are
+    ignored.
     """
+
+    def __init__(self) -> None:
+        self._tasks: set[asyncio.Task[None]] = set()
 
     async def __call__(
         self,
@@ -26,16 +34,37 @@ class DeleteUserMessagesMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
-        if not isinstance(event, Message):
-            return await handler(event, data)
+        if isinstance(event, Message):
+            raw_text = event.text or event.caption or ""
+            if not raw_text.lstrip().startswith("/"):
+                bot = data.get("bot")
+                if bot is not None:
+                    task = asyncio.create_task(
+                        self._react_and_delete(
+                            bot=bot,
+                            chat_id=event.chat.id,
+                            message_id=event.message_id,
+                        )
+                    )
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
 
-        raw_text = event.text or event.caption or ""
-        is_command = raw_text.lstrip().startswith("/")
+        return await handler(event, data)
+
+    @staticmethod
+    async def _react_and_delete(bot: Any, chat_id: int, message_id: int) -> None:
         try:
-            return await handler(event, data)
-        finally:
-            if not is_command:
-                try:
-                    await event.delete()
-                except Exception as exc:  # noqa: BLE001 - deletion is best-effort
-                    log.debug("Could not delete user message %s: %s", event.message_id, exc)
+            await bot.set_message_reaction(
+                chat_id=chat_id,
+                message_id=message_id,
+                reaction=[ReactionTypeCustomEmoji(custom_emoji_id=REACTION_CUSTOM_EMOJI_ID)],
+            )
+        except Exception as exc:  # noqa: BLE001 - reaction is best-effort
+            log.debug("Could not react to message %s: %s", message_id, exc)
+
+        await asyncio.sleep(DELETE_DELAY_SECONDS)
+
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=message_id)
+        except Exception as exc:  # noqa: BLE001 - deletion is best-effort
+            log.debug("Could not delete message %s: %s", message_id, exc)

@@ -21,7 +21,7 @@ A self-hosted Telegram bot that re-signs `.ipa` files with your own Apple develo
 - **Sign in chat** — upload an `.ipa`, pick a saved certificate, and get a signed build in seconds.
 - **Modern Telegram UI** — Bot API 10.5 with colored inline buttons, custom emoji icons, rich HTML formatting, and ephemeral replies in groups so menus don't clutter the chat.
 - **No menu spam** — every screen edits the same message in place instead of sending a new menu each time.
-- **Clean chat** — uploaded files and non-command input messages are removed automatically after they are handled; commands stay in history.
+- **Clean chat** — the bot reacts with a custom emoji to files and non-command input, then removes the user's message after a few seconds; commands stay in history.
 - **Certificate manager** — upload `.p12` + `.mobileprovision` once, then reuse them. Passwords are validated and never echoed back.
 - **Certificate checker** — validates the `.p12` password, reads the certificate name/expiry, and checks Apple OCSP status (signed / revoked).
 - **Fast local signing** — powered by [zsign](https://github.com/zhlynn/zsign) `v1.1.3`; no Mac or Xcode required.
