@@ -27,6 +27,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        libatomic1 \
         libssl3t64 \
         libstdc++6 \
         zip \
