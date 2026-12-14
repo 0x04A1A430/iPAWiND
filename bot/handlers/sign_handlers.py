@@ -531,8 +531,14 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
         await services.download_document(bot, doc, str(ipa_path))
 
         stage_key = "sign_failed_title"
-        panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_signing"), None)
-        await ui.set_panel(state, panel)
+        if is_private:
+            # Private chats use sendMessageDraft for signing status; remove the
+            # old panel message so no "signing…" message hangs in the chat.
+            await _delete_panel(bot, panel)
+            panel = None
+        else:
+            panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_signing"), None)
+            await ui.set_panel(state, panel)
         bundle_id = _resolve_bundle_id(data)
         result = await _sign_with_draft(
             bot,
@@ -552,8 +558,9 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
             raise _FlowError(_error_from_result(result))
 
         stage_key = "sign_failed_title"
-        panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_publishing"), None)
-        await ui.set_panel(state, panel)
+        if not is_private:
+            panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_publishing"), None)
+            await ui.set_panel(state, panel)
         app_name = str(result.get("app_name") or Path(filename).stem or "App")
         signed_bundle = str(result.get("bundle_id") or bundle_id or "")
         version = str(result.get("version") or "1.0.0")
