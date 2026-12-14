@@ -1,7 +1,3 @@
-aiogram==2.25.1
-pyrogram
-apscheduler
-aioboto3
-aiofiles
-TgCrypto
-jwt
+aiogram==3.34.0
+aiofiles==25.1.0
+redis==8.2.1

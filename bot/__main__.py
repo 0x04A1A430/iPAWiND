@@ -1,44 +1,62 @@
+"""Entry point: python -m bot."""
+
+from __future__ import annotations
+
+import asyncio
 import logging
-from logging.handlers import RotatingFileHandler
-from datetime import datetime
+import sys
+from typing import Any
 
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from aiogram import executor
+from aiogram import Bot, Router
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import BotCommand
 
-from bot import handlers
-from bot.loader import dp, account_manager, r2, pyrogram_bot
+from bot.db import init_db
+from bot.handlers import routers
+from bot.loader import bot, dp
+from bot.storage import ensure_dirs
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s.%(msecs)03d %(levelname)s %(module)s - %(funcName)s: %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S',
-    handlers=[
-        logging.StreamHandler(),
-        RotatingFileHandler('bot.log', mode="w", maxBytes=10 * 5 * 1024, backupCount=1),
-    ]
-)
+logger = logging.getLogger(__name__)
 
-logging.getLogger("pyrogram").setLevel(logging.WARNING)
+COMMANDS: list[BotCommand] = [
+    BotCommand(command="start", description="Запуск бота"),
+    BotCommand(command="cancel", description="Отменить текущее действие"),
+    BotCommand(command="lang", description="Сменить язык"),
+    BotCommand(command="sign", description="Подписать IPA", is_ephemeral=True),
+]
 
-scheduler = AsyncIOScheduler()
 
-async def on_startup(dp):
-    await pyrogram_bot.start()
+async def _on_startup(*args: Any, **kwargs: Any) -> None:
+    try:
+        await bot.set_my_commands(COMMANDS)
+    except TelegramBadRequest as exc:
+        # Older Bot API servers reject is_ephemeral; retry with plain commands.
+        logger.warning("set_my_commands with is_ephemeral rejected: %s", exc)
+        plain = [
+            BotCommand(command=c.command, description=c.description) for c in COMMANDS
+        ]
+        await bot.set_my_commands(plain)
 
-    scheduler.add_job(
-        minutes=30,
-        trigger='interval',
-        func=account_manager.update_udids_data,
+
+def _register_routers() -> None:
+    items = [routers] if isinstance(routers, Router) else routers
+    for router in items:
+        dp.include_router(router)
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(name)s - %(funcName)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        stream=sys.stdout,
     )
-    scheduler.start()
+    ensure_dirs()
+    init_db()
+    _register_routers()
+    dp.startup.register(_on_startup)
+    asyncio.run(dp.start_polling(bot))
 
-async def on_shutdown(dp):
-    scheduler.shutdown()
-    await pyrogram_bot.stop()
 
 if __name__ == "__main__":
-    executor.start_polling(
-        dp,
-        on_startup=on_startup,
-        on_shutdown=on_shutdown
-    )
+    main()

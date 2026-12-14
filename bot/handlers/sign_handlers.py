@@ -1,379 +1,451 @@
+"""IPA signing flow: pick cert -> options (bundle id) -> send .ipa -> status card."""
+
+from __future__ import annotations
+
 import asyncio
 import logging
-import os
 import re
 import uuid
-from io import BytesIO
-import zipfile
+from pathlib import Path
 
-import base64
-import plistlib
+from aiogram import F, Router
+from aiogram.filters import Command, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-import aiohttp
-from aiogram import types
-from aiogram.dispatcher import FSMContext
-from aiogram.dispatcher.filters import ChatTypeFilter
-from aiogram.utils.exceptions import BadRequest
+from bot import config, db, services, storage, strings, ui
+from bot.states import SignFlow
 
-from bot import buttons, strings
-from bot.config import *
-from bot.loader import *
-from bot.states import SignFileStates
-from bot.utils import utils
-#from pymongo import MongoClient
+log = logging.getLogger(__name__)
 
-#admins = [719363292]
-#mongodb_client = MongoClient('mongodb+srv://murattopel8:aaZ3dwIlyvvCnUAJ@cluster0.cdasvxx.mongodb.net/?retryWrites=true&w=majority')
-#banned_users = mongodb_client["bot"]["banned_users"]
+router = Router(name="sign")
 
-logger = logging.getLogger(__name__)
-regexp = re.compile(r'^Payload/.*\.app/Info\.plist$')  # find Info.plist path
+BUNDLE_ID_RE = re.compile(r"[A-Za-z0-9_.-]+")
+MAX_BUNDLE_ID_LEN = 155
 
 
-@dp.callback_query_handler(lambda c: c.data == "signfile", ChatTypeFilter("private"), state='*')
-async def sign_file(call: types.CallbackQuery):
-    keyboard = types.InlineKeyboardMarkup()
-    cursor.execute(f"SELECT name, cert_id FROM Sessions WHERE user_id={call.from_user.id}")
-    certs = cursor.fetchall()
-    for cert in certs:
-        keyboard.add(
-            types.InlineKeyboardButton(text=cert[0], callback_data=f"selectsigncert-{call.from_user.id}-{cert[1]}"))
-    btn_other = types.InlineKeyboardButton(text=strings.get("etc", call.from_user.id), callback_data="othercert")
-    btn_free = types.InlineKeyboardButton(text=strings.get("fcert", call.from_user.id), callback_data="free_cert")
-    keyboard.add(btn_other, btn_free)
-    try:
-        await call.message.edit_text(strings.get("pick_cert", call.from_user.id), reply_markup=keyboard)
-    except BadRequest:
-        await call.message.delete()
-        await call.message.answer(strings.get("pick_cert", call.from_user.id), reply_markup=keyboard)
-    await SignFileStates.cert.set()
+class _FlowError(Exception):
+    """Signing/publishing failure with a user-facing message."""
 
 
-@dp.callback_query_handler(lambda c: c.data == "free_cert", state=SignFileStates.cert)
-async def free_cert(call: types.CallbackQuery, state: FSMContext):
-    if not os.path.exists("sessions/free/free_cert.p12") or not os.path.exists(
-            "sessions/free/free_cert.mobileprovision"):
-        await call.message.edit_text("Sorry, but free certificate is not available now",
-                                     reply_markup=buttons.get_menu(call.from_user.id))
-        return await state.finish()
-    with open("sessions/free/free_cert_pass.txt", 'r') as file:
-        password = file.read()
-    check_result = await utils.check_cert("sessions/free/free_cert.p12", password)
-    if not check_result["ok"]:
-        await call.message.edit_text("Sorry, but free certificate is not available now",
-                                     reply_markup=buttons.get_menu(call.from_user.id))
-        return await state.finish()
-    async with state.proxy() as data:
-        data["random_id"] = str(uuid.uuid4())
-        data["p12_path"] = os.path.join(os.getcwd(), "sessions/free/free_cert.p12")
-        data["prov_path"] = os.path.join(os.getcwd(), "sessions/free/free_cert.mobileprovision")
-        data["password"] = password
-
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(text=strings.get("change_bundle", call.from_user.id),
-                                      callback_data="change_bundleid"))
-    kb.add(types.InlineKeyboardButton(text=strings.get("sign_butt", call.from_user.id), callback_data="sign"))
-    await call.message.edit_text(strings.get("additional_opt", call.from_user.id), reply_markup=kb)
-    await SignFileStates.options.set()
+def _menu_kb(uid: int) -> InlineKeyboardMarkup:
+    return ui.markup([ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")])
 
 
-@dp.callback_query_handler(lambda c: c.data.startswith("selectsigncert"), state=SignFileStates.cert)
-async def select_cert_for_sign(call: types.CallbackQuery, state: FSMContext):
-    data = call.data.split("-")
-    cert = cursor.execute(
-        f"SELECT p12_path, prov_path, password FROM Sessions WHERE user_id={data[1]} AND cert_id='{data[2]}'").fetchone()
-    async with state.proxy() as data:
-        data["random_id"] = str(uuid.uuid4())
-        data["p12_path"] = cert[0].removeprefix('"').removesuffix('"')
-        data["prov_path"] = cert[1]
-        data["password"] = cert[2]
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(text=strings.get("change_bundle", call.from_user.id),
-                                      callback_data="change_bundleid"))
-    kb.add(types.InlineKeyboardButton(text=strings.get("sign_butt", call.from_user.id), callback_data="sign"))
-    await call.message.edit_text(strings.get("additional_opt", call.from_user.id), reply_markup=kb)
-    await SignFileStates.options.set()
+def _size_label(num_bytes: int | float) -> str:
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
-@dp.callback_query_handler(lambda c: c.data == "othercert", state=SignFileStates.cert)
-async def other_cert(call: types.CallbackQuery):
-    await call.message.edit_text(strings.get("send_p12", call.from_user.id))
-    await SignFileStates.p12.set()
+def _cross(uid: int, key: str, **kwargs) -> str:
+    return strings.get(key, uid, e_cross=ui.emoji("cross", "❌"), **kwargs)
 
 
-@dp.message_handler(state=SignFileStates.p12, content_types='document')
-async def get_p12(message: types.Message, state: FSMContext):
-    random_id = str(uuid.uuid4())
-    async with state.proxy() as data:
-        data["random_id"] = random_id
-        data["p12_path"] = os.path.join("sessions", str(message.from_user.id), random_id, f"{random_id}.p12")
-    p12_info = await message.answer(strings.get("downloading_file", message.from_user.id))
-    if message.document.file_name.endswith(".p12"):
-        await utils.download(message.document,
-                             os.path.join("sessions", str(message.from_user.id), random_id, f"{random_id}.p12"))
-        await p12_info.delete()
-        await message.answer(strings.get("send_pass", message.from_user.id), reply_markup=types.ReplyKeyboardMarkup(
-            keyboard=[[types.KeyboardButton(text=strings.get("skip", message.from_user.id))]], resize_keyboard=True,
-            one_time_keyboard=True))
-        await SignFileStates.next()
-    else:
-        await message.answer(strings.get("wrong_p12", message.from_user.id))
-        await p12_info.delete()
-
-
-@dp.message_handler(state=SignFileStates.password, content_types='text')
-async def get_pass(message: types.Message, state=FSMContext):
-    main_btns = buttons.get_menu(message.from_user.id)
-    async with state.proxy() as data:
-        if message.text == strings.get("skip", message.from_user.id):
-            is_cert_valid = await utils.check_cert(data["p12_path"], "")
-            if is_cert_valid["ok"]:
-                await message.reply(strings.get("pass_skipped", message.from_user.id))
-            else:
-                await state.finish()
-                return await message.answer(strings.get(is_cert_valid["message"], message.from_user.id),
-                                            reply_markup=main_btns)
-        else:
-            is_cert_valid = await utils.check_cert(data["p12_path"], message.text)
-            if is_cert_valid["ok"]:
-                data["password"] = message.text
-            else:
-                await state.finish()
-                return await message.answer(strings.get(is_cert_valid["message"], message.from_user.id),
-                                            reply_markup=main_btns)
-    delete_keyboard = await message.answer(strings.get("rm_key", message.from_user.id),
-                                           reply_markup=types.ReplyKeyboardRemove())
-    await delete_keyboard.delete()
-    await message.answer(strings.get("send_prov", message.from_user.id))
-    await SignFileStates.next()
-
-
-@dp.message_handler(state=SignFileStates.prov, content_types='document')
-async def get_prov(message: types.message, state=FSMContext):
-    async with state.proxy() as data:
-        mobileprovision_full_path = os.path.join("sessions", str(message.from_user.id),
-                                                 f"{data['random_id']}.mobileprovision")
-        data["prov_path"] = mobileprovision_full_path
-    mobileprovision_info = await message.answer(strings.get("downloading_file", message.from_user.id))
-    await utils.download(message.document, mobileprovision_full_path)
-    await mobileprovision_info.delete()
-    if not message.document.file_name.endswith(".mobileprovision"):
-        os.remove(mobileprovision_full_path)
-        await message.answer(strings.get("wrong_prov", message.from_user.id))
-    else:
-        kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton(text=strings.get("change_bundle", message.from_user.id),
-                                          callback_data="change_bundleid"))
-        kb.add(types.InlineKeyboardButton(text=strings.get("sign_butt", message.from_user.id), callback_data="sign"))
-        await message.answer(strings.get("additional_opt", message.from_user.id), reply_markup=kb)
-        await SignFileStates.next()
-
-
-@dp.callback_query_handler(lambda c: c.data == "change_bundleid", state=SignFileStates.options)
-async def change_bundle_id(call: types.CallbackQuery):
-    await call.message.delete()
-    await call.message.answer(strings.get("new_bundle", call.from_user.id), reply_markup=types.ReplyKeyboardMarkup([[
-        types.KeyboardButton(strings.get("random", call.from_user.id))
-    ]], resize_keyboard=True))
-    await SignFileStates.bundleid.set()
-
-
-#@dp.message_handler(commands=['ban'])
-#async def ban_user(message: types.Message):
-#    if message.from_user.id not in admins:
-#        return
-#    user_id = message.text.split()[1]
-#    banned_users.update_one({"user_id": int(user_id)}, {"$set":{}}, upsert=True)
-#    await message.reply(f"User {user_id} has been banned!")
-
-#@dp.message_handler(commands=['unban'])
-#async def unban_user(message: types.Message):
-#    if message.from_user.id not in admins:
-#        return
-#    user_id = message.text.split()[1]
-#    status = banned_users.delete_one({"user_id": int(user_id)})
-#    if status.deleted_count == 0:
-#        await message.reply(f"Unbanning failed for {user_id}!")
-#    else:
-#        await message.reply(f"User {user_id} has been unbanned!")
-
-@dp.message_handler(state=SignFileStates.bundleid, content_types="text")
-async def send_bundleid(message: types.Message, state: FSMContext):
-    async with state.proxy() as data:
-        if message.text == strings.get("random", message.from_user.id):
-            data["random_bundleid"] = True
-        else:
-            data["custom_bundleid"] = message.text
-    await message.answer(text=strings.get("changed_bundle", message.from_user.id),
-                         reply_markup=types.ReplyKeyboardRemove())
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(text=strings.get("changed_bundle", message.from_user.id),
-                                      callback_data="change_bundleid"))
-    kb.add(types.InlineKeyboardButton(text=strings.get("sign_butt", message.from_user.id), callback_data="sign"))
-    await message.answer(strings.get("additional_opt", message.from_user.id), reply_markup=kb)
-    await SignFileStates.options.set()
-
-
-@dp.callback_query_handler(lambda c: c.data == "sign", state=SignFileStates.options)
-async def send_ipa(call: types.CallbackQuery):
-    await call.message.edit_text(strings.get("send_ipa", call.from_user.id))
-    await SignFileStates.ipa.set()
-
-
-@dp.message_handler(state=SignFileStates.ipa, content_types='document')
-@dp.throttled(rate=1)
-async def get_ipa_and_sign(message: types.Message, state: FSMContext):
-#    status = banned_users.find_one({"user_id": message.from_user.id})
-#    if status is not None:
-#        await message.answer(f"You are banned from using this bot!")
-#        return
-
-    async with state.proxy() as data:
-        await state.finish()
-        ipa_file_full_name = os.path.join("sessions", str(message.from_user.id), f"{data['random_id']}.ipa")
-        ipa_info = await message.answer(strings.get("downloading_file", message.from_user.id))
-        random_id = data["random_id"]
-        if message.document.file_name.endswith(".ipa"):
-            if message.document.file_size < 324288000 or message.from_user.id in admin + reseller:
-                await utils.download(message.document, ipa_file_full_name, message=ipa_info)
-                with zipfile.ZipFile(ipa_file_full_name) as z:
-                    total_size = sum(e.file_size for e in z.infolist())
-                    if total_size > 4194304000:
-                        username = message.from_user.username
-                        user_info = f"@{username}" if username else f"User: {message.from_user.first_name}"
-                        await bot.send_message(-1001709289685, f"zip bomb alert fucking idiot! {user_info} (ID: {message.from_user.id})")
-                        await message.answer("File is too big!")
-                        os.remove(ipa_file_full_name)
-                        return
-                    else:
-                        print(f'Total files size: {total_size} bytes')
-            else:
-                return await ipa_info.edit_text("Due to lots of spam we have limited the bot temporarily to sign 50MB file max. you can sign esign or scarlet.")
-        else:
-            return await ipa_info.edit_text(strings.get("wrong_ipa", message.from_user.id))
-
-        await ipa_info.delete()
-
-        random_file_name = f"{uuid.uuid4()}.ipa"
-        main_btns = buttons.get_menu(message.from_user.id)
-        alert = await message.answer(strings.get("signing", message.from_user.id))
-        process = await asyncio.create_subprocess_shell(
-            str(utils.get_command(p12=data["p12_path"], password=data.get('password'), ipa=ipa_file_full_name,
-                                  prov=data["prov_path"],
-                                  output=os.path.join("sessions", str(message.from_user.id), random_file_name),
-                                  random_bundleid=data.get("random_bundleid"),
-                                  custom_bundleid=data.get("custom_bundleid"))),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE)
-
-        stdout, stderr = await process.communicate()
-        stderr = stderr.decode()
-        stdout = stdout.decode()
-
-        file = os.path.join("sessions", str(message.from_user.id), random_file_name)
-        if not os.path.isfile(file):
-            await alert.delete()
-            await message.answer(strings.get("sign_error", message.from_user.id) + stdout, reply_markup=main_btns)
-            return
-        
-        bundleID = re.search("BundleId:\s+(.+)", stdout)
-        if data.get("custom_bundleid", False) or data.get("random_bundleid", False):
-            bundleID = bundleID.group(1).split(" -> ")[1] if bundleID else "package_name"
-        else:
-            bundleID = bundleID.group(1) if bundleID else "package_name"
-
-
-        # app_version = re.search("AppVersion:\s+(.+)", stdout)
-        # app_version = app_version.group(1) if app_version else ""
-        app_version = ""
-        with zipfile.ZipFile(file) as ipa_zip:
-            for zip_file in ipa_zip.namelist():
-                if re.match(regexp, zip_file):
-                    with ipa_zip.open(zip_file) as plist_file:
-                        app_version = plistlib.load(plist_file).get('CFBundleShortVersionString')
-
-        app_name = re.search("AppName:\s+(.+)", stdout)
-        app_name = app_name.group(1) if app_name else ""
-        await alert.edit_text(strings.get("upload_file", message.from_user.id))
-
-        try:
-            os.mkdir(f"{web_path}/uploads/{message.from_user.id}")
-        except:
-            pass
-        plist_random = str(uuid.uuid4())
-        r2_url = await r2.upload_file(file,
-                                      f"{message.from_user.id}/{random_id}.ipa")
-        
-        details = cursor.execute(f"SELECT * from redirects where user_id={message.from_user.id}").fetchone()
-        
-
-        plist_url = await r2_plist.upload_file(
-            BytesIO(
-                template.format(
-                    url=r2_url,
-                    package_name=bundleID, version=app_version,
-                    appname=app_name, 
-                    redirect_url = details[6] if (details and details[6] != "default") else "https://raw.githubusercontent.com/NekooGroup/api/main/appicon.png"
-                ).encode()
-            ),
-            f"{plist_random}.plist"
+def _render_pick(uid: int) -> tuple[str, InlineKeyboardMarkup]:
+    certs = db.list_certs(uid)
+    title = f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_title', uid))}</b>"
+    rows: list[list[InlineKeyboardButton]] = []
+    if not certs:
+        body = strings.get("sign_no_certs", uid)
+        rows.append(
+            [
+                ui.btn(
+                    strings.get("btn_add_cert", uid),
+                    "cert:add",
+                    style=ui.STYLE_SUCCESS,
+                    icon="plus",
+                )
+            ]
         )
+    else:
+        body = strings.get("sign_pick_title", uid)
+        for cert in certs:
+            cert_id = str(cert.get("cert_id") or "")
+            name = str(cert.get("name") or strings.get("cert_unnamed", uid))[:28]
+            rows.append([ui.btn(name, f"sign:pick:{cert_id}", icon="key")])
+        rows.append(
+            [
+                ui.btn(
+                    strings.get("btn_add_cert", uid),
+                    "cert:add",
+                    style=ui.STYLE_SUCCESS,
+                    icon="plus",
+                )
+            ]
+        )
+    rows.append([ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")])
+    return f"{title}\n<blockquote>{ui.h(body)}</blockquote>", ui.markup(*rows)
 
 
-        async with aiohttp.ClientSession() as httpclient:
-            # if message.from_user.id not in admin + reseller or not details:
-            req = httpclient.post(server_address, json={
-                "url": f"itms-services://?action=download-manifest&url={plist_url}",
-                "duration": "30"
-            })
-            response_url = "ipa_bot"
-            # else:
-            #     api = details[4]
-            #     channel_link = details[2]
-            #     channel_title = details[1]
-            #     photo = details[3]
-            #     logo_type = details[5]
-            #     headers = {
-            #         'Content-Type': 'application/json',
-            #         'apiKey': api_key,
-            #     }
-            #     json_data = {
-            #         'link': f'itms-services://?action=download-manifest&url={plist_url}',
-            #         'app': {
-            #             'name': app_name,
-            #             'version': app_version,
-            #             'bundleId': bundleID,
-            #         },
-            #         'channel': {
-            #             'name': channel_title,
-            #             'link': channel_link,
-            #         },
-            #         'icon': photo,
-            #         'iconMimeType': "image/png" if logo_type == "photo" else "video/mp4",
-            #     }
-
-            #     req = httpclient.post(api, json=json_data, headers=headers)
-            #     response_url = "shortenedLink"
+def _bundle_mode(uid: int, data: dict) -> str:
+    if data.get("random_bundle"):
+        return strings.get("bundle_random", uid)
+    custom = data.get("custom_bundle_id")
+    if custom:
+        return strings.get("bundle_custom", uid, bundle_id=ui.h(custom))
+    return strings.get("bundle_default", uid)
 
 
-            async with req as response:
+def _render_options(uid: int, cert: dict, data: dict) -> tuple[str, InlineKeyboardMarkup]:
+    cert_name = str(cert.get("name") or strings.get("cert_unnamed", uid))
+    body = strings.get(
+        "sign_options_body",
+        uid,
+        cert_name=ui.h(cert_name),
+        bundle_mode=_bundle_mode(uid, data),
+    )
+    text = (
+        f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_options_title', uid))}</b>\n"
+        f"<blockquote>{body}</blockquote>"
+    )
+    kb = ui.markup(
+        [ui.btn(strings.get("btn_sign_ipa", uid), "sign:go", style=ui.STYLE_PRIMARY, icon="memo")],
+        [ui.btn(strings.get("btn_change_bundle", uid), "sign:bundle", icon="pencil")],
+        [ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")],
+    )
+    return text, kb
 
-                if response.status != 200:
-                    text = await response.text()
-                    await message.answer(strings.get("upload_failed", message.from_user.id), reply_markup=main_btns)
-                    logger.error("Failed to upload file!: " + text)
-                    return
 
-                short_url = await response.json()
+def _bundle_kb(uid: int) -> InlineKeyboardMarkup:
+    return ui.markup(
+        [ui.btn(strings.get("btn_random", uid), "sign:randombundle", icon="new")],
+        [
+            ui.btn(strings.get("btn_back", uid), "sign:options", icon="back"),
+            ui.btn(strings.get("btn_menu", uid), "menu:main"),
+        ],
+    )
 
-            try:
-                os.remove(file)
-                os.remove(ipa_file_full_name)
-            except FileNotFoundError:
-                logger.error(f"Failed to delete signed.ipa, sign failed?\n{stdout}")
 
-            await alert.edit_text(
-                f"{strings.get('sign_ok', message.from_user.id)}\n\nApp Name: {app_name}\nBundel ID: {bundleID}\nLink: <blockquote>{short_url.get(response_url)}&mode=compact</blockquote>",
-                parse_mode='html',
-                reply_markup=main_btns.add(types.InlineKeyboardButton(text=strings.get("install", message.from_user.id),
-                                                                      url=f"{short_url.get(response_url)}&mode=compact")))
+def _bundle_ask_text(uid: int, error: str | None = None) -> str:
+    text = (
+        f"<b>{ui.emoji('pencil', '✏️')} {ui.h(strings.get('btn_change_bundle', uid))}</b>\n"
+        f"<blockquote>{strings.get('sign_bundle_ask', uid)}</blockquote>"
+    )
+    if error:
+        text += "\n" + error
+    return text
+
+
+def _ipa_ask_text(uid: int, error: str | None = None) -> str:
+    text = (
+        f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_title', uid))}</b>\n"
+        f"<blockquote>{strings.get('sign_ipa_ask', uid)}</blockquote>"
+    )
+    if error:
+        text += "\n" + error
+    return text
+
+
+def _ipa_kb(uid: int) -> InlineKeyboardMarkup:
+    return ui.markup(
+        [
+            ui.btn(strings.get("btn_back", uid), "sign:options", icon="back"),
+            ui.btn(strings.get("btn_menu", uid), "menu:main"),
+        ]
+    )
+
+
+def _status_text(uid: int, key: str) -> str:
+    return (
+        f"<b>{ui.emoji('bolt', '⚡')} {ui.h(strings.get('sign_title', uid))}</b>\n"
+        f"<blockquote>{ui.h(strings.get(key, uid))}</blockquote>"
+    )
+
+
+def _done_card(
+    uid: int, app_name: str, bundle_id: str, version: str, install_url: str
+) -> tuple[str, InlineKeyboardMarkup]:
+    body = strings.get(
+        "sign_done_body",
+        uid,
+        app_name=ui.h(app_name),
+        bundle_id=ui.h(bundle_id),
+        version=ui.h(version),
+        e_check=ui.emoji("check", "✅"),
+    )
+    text = (
+        f"<b>{ui.emoji('check', '✅')} {ui.h(strings.get('sign_done_title', uid))}</b>\n"
+        f"<blockquote>{body}</blockquote>"
+    )
+    kb = ui.markup(
+        [ui.btn(strings.get("btn_install", uid), url=install_url, style=ui.STYLE_SUCCESS, icon="download")],
+        [ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")],
+    )
+    return text, kb
+
+
+def _fail_card(uid: int, title_key: str, error: str) -> tuple[str, InlineKeyboardMarkup]:
+    body = strings.get(
+        "sign_failed_body", uid, e_cross=ui.emoji("cross", "❌"), error=ui.h(error)
+    )
+    text = (
+        f"<b>{ui.emoji('warning', '⚠️')} {ui.h(strings.get(title_key, uid))}</b>\n"
+        f"<blockquote>{body}</blockquote>"
+    )
+    kb = ui.markup(
+        [ui.btn(strings.get("btn_back", uid), "sign:list", icon="back")],
+        [ui.btn(strings.get("btn_menu", uid), "menu:main")],
+    )
+    return text, kb
+
+
+def _resolve_bundle_id(data: dict) -> str | None:
+    if data.get("random_bundle"):
+        return f"com.ipawind.{uuid.uuid4().hex[:10]}"
+    custom = data.get("custom_bundle_id")
+    if custom:
+        return str(custom)
+    return None
+
+
+def _error_from_result(result: object) -> str:
+    if isinstance(result, dict):
+        error = str(result.get("error") or "").strip()
+        if error:
+            return error[:500]
+        output = str(result.get("output") or "").strip()
+        if output:
+            return output[-400:]
+    return "unknown error"
+
+
+# --------------------------------------------------------------------------- #
+# Callbacks
+# --------------------------------------------------------------------------- #
+
+
+@router.callback_query(F.data == "sign:list", StateFilter("*"))
+async def cb_sign_list(call: CallbackQuery, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = call.from_user.id
+    text, kb = _render_pick(uid)
+    await ui.show_callback(call, text, kb)
+
+
+@router.callback_query(F.data.startswith("sign:pick:"), StateFilter("*"))
+async def cb_sign_pick(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    cert_id = (call.data or "").split(":", 2)[2]
+    cert = db.get_cert(uid, cert_id)
+    if not cert:
+        text, kb = _render_pick(uid)
+        await ui.show_callback(call, text, kb, toast=strings.get("certs_not_found", uid))
+        return
+    await ui.reset_state(state)
+    await state.set_state(SignFlow.options)
+    await state.update_data(cert_id=cert_id, custom_bundle_id=None, random_bundle=False)
+    text, kb = _render_options(uid, cert, {})
+    panel = await ui.show_callback(call, text, kb)
+    await ui.set_panel(state, panel)
+
+
+@router.callback_query(F.data == "sign:options", StateFilter("*"))
+async def cb_sign_options(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    data = await state.get_data()
+    cert_id = data.get("cert_id")
+    cert = db.get_cert(uid, str(cert_id)) if cert_id else None
+    if not cert:
+        await ui.reset_state(state)
+        text, kb = _render_pick(uid)
+        await ui.show_callback(call, text, kb, toast=strings.get("flow_expired", uid))
+        return
+    await state.set_state(SignFlow.options)
+    text, kb = _render_options(uid, cert, data)
+    panel = await ui.show_callback(call, text, kb)
+    await ui.set_panel(state, panel)
+
+
+@router.callback_query(F.data == "sign:bundle", StateFilter(SignFlow.options))
+async def cb_sign_bundle(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    await state.set_state(SignFlow.bundleid)
+    panel = await ui.show_callback(call, _bundle_ask_text(uid), _bundle_kb(uid))
+    await ui.set_panel(state, panel)
+
+
+@router.callback_query(F.data == "sign:randombundle", StateFilter(SignFlow.bundleid))
+async def cb_sign_random_bundle(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    await state.update_data(random_bundle=True, custom_bundle_id=None)
+    data = await state.get_data()
+    cert = db.get_cert(uid, str(data.get("cert_id") or ""))
+    if not cert:
+        await ui.reset_state(state)
+        text, kb = _render_pick(uid)
+        await ui.show_callback(call, text, kb, toast=strings.get("flow_expired", uid))
+        return
+    await state.set_state(SignFlow.options)
+    text, kb = _render_options(uid, cert, data)
+    panel = await ui.show_callback(
+        call, text, kb, toast=strings.get("sign_bundle_random_set", uid)
+    )
+    await ui.set_panel(state, panel)
+
+
+@router.callback_query(F.data == "sign:go", StateFilter(SignFlow.options))
+async def cb_sign_go(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    data = await state.get_data()
+    cert = db.get_cert(uid, str(data.get("cert_id") or ""))
+    if not cert:
+        await ui.reset_state(state)
+        text, kb = _render_pick(uid)
+        await ui.show_callback(call, text, kb, toast=strings.get("flow_expired", uid))
+        return
+    await state.set_state(SignFlow.ipa)
+    panel = await ui.show_callback(call, _ipa_ask_text(uid), _ipa_kb(uid))
+    await ui.set_panel(state, panel)
+
+
+@router.message(Command("sign"), StateFilter("*"))
+async def cmd_sign(message: Message, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = message.from_user.id
+    text, kb = _render_pick(uid)
+    chat = message.chat
+    await ui.send_panel(message.bot, chat.id, uid, text, kb, chat.type)
+
+
+# --------------------------------------------------------------------------- #
+# Bundle ID text input
+# --------------------------------------------------------------------------- #
+
+
+@router.message(StateFilter(SignFlow.bundleid), F.text)
+async def on_bundle_id(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    data = await state.get_data()
+    panel = data.get("panel")
+    cert = db.get_cert(uid, str(data.get("cert_id") or ""))
+    if not cert:
+        await ui.reset_state(state)
+        await message.answer(strings.get("flow_expired", uid), reply_markup=_menu_kb(uid))
+        return
+    value = (message.text or "").strip()
+    if not value or len(value) > MAX_BUNDLE_ID_LEN or not BUNDLE_ID_RE.fullmatch(value):
+        error = _cross(uid, "sign_bundle_bad")
+        panel = await ui.edit_panel(
+            message.bot, panel, uid, _bundle_ask_text(uid, error), _bundle_kb(uid)
+        )
+        await ui.set_panel(state, panel)
+        return
+    await state.update_data(custom_bundle_id=value, random_bundle=False)
+    await state.set_state(SignFlow.options)
+    data = await state.get_data()
+    text, kb = _render_options(uid, cert, data)
+    panel = await ui.edit_panel(message.bot, panel, uid, text, kb)
+    await ui.set_panel(state, panel)
+
+
+@router.message(StateFilter(SignFlow.bundleid))
+async def on_bundle_id_non_text(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    panel = await ui.get_panel(state)
+    panel = await ui.edit_panel(
+        message.bot, panel, uid, _bundle_ask_text(uid), _bundle_kb(uid)
+    )
+    await ui.set_panel(state, panel)
+
+
+# --------------------------------------------------------------------------- #
+# IPA upload + signing
+# --------------------------------------------------------------------------- #
+
+
+@router.message(StateFilter(SignFlow.ipa), F.document)
+async def on_ipa_document(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    bot = message.bot
+    doc = message.document
+    filename = doc.file_name or ""
+    data = await state.get_data()
+    panel = data.get("panel")
+
+    if not filename.lower().endswith(".ipa"):
+        error = _cross(uid, "sign_bad_ipa")
+        panel = await ui.edit_panel(bot, panel, uid, _ipa_ask_text(uid, error), _ipa_kb(uid))
+        await ui.set_panel(state, panel)
+        return
+
+    limit = int(config.MAX_IPA_SIZE)
+    if doc.file_size and doc.file_size > limit:
+        error = _cross(
+            uid,
+            "sign_ipa_too_large",
+            size=ui.h(_size_label(doc.file_size)),
+            limit=ui.h(_size_label(limit)),
+        )
+        panel = await ui.edit_panel(bot, panel, uid, _ipa_ask_text(uid, error), _ipa_kb(uid))
+        await ui.set_panel(state, panel)
+        return
+
+    cert = db.get_cert(uid, str(data.get("cert_id") or ""))
+    if not cert:
+        await ui.reset_state(state)
+        await message.answer(strings.get("flow_expired", uid), reply_markup=_menu_kb(uid))
+        return
+
+    uploads = Path(config.DATA_DIR) / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    workdir = Path(config.DATA_DIR) / "work" / uuid.uuid4().hex
+    workdir.mkdir(parents=True, exist_ok=True)
+    ipa_path = uploads / f"{uuid.uuid4().hex}.ipa"
+    await ui.track_pending(state, ipa_path, workdir)
+
+    stage_key = "sign_download_failed_title"
+    try:
+        panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_downloading"), None)
+        await ui.set_panel(state, panel)
+        await services.download_document(bot, doc, str(ipa_path))
+
+        stage_key = "sign_failed_title"
+        panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_signing"), None)
+        await ui.set_panel(state, panel)
+        bundle_id = _resolve_bundle_id(data)
+        result = await services.sign_ipa(
+            cert.get("p12_path") or "",
+            cert.get("prov_path") or "",
+            cert.get("password") or "",
+            str(ipa_path),
+            bundle_id=bundle_id,
+            workdir=str(workdir),
+        )
+        if not isinstance(result, dict) or not result.get("ok"):
+            raise _FlowError(_error_from_result(result))
+
+        stage_key = "sign_failed_title"
+        panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_publishing"), None)
+        await ui.set_panel(state, panel)
+        app_name = str(result.get("app_name") or Path(filename).stem or "App")
+        signed_bundle = str(result.get("bundle_id") or bundle_id or "")
+        version = str(result.get("version") or "1.0.0")
+        signed_path = str(result.get("signed_path") or "")
+        if not signed_path:
+            raise _FlowError("signed file path is empty")
+        published = await asyncio.to_thread(
+            storage.publish_signed_ipa, signed_path, app_name, signed_bundle, version
+        )
+        install_url = str((published or {}).get("install_url") or "")
+        if not install_url:
+            raise _FlowError("publisher returned no install url")
+
+        text, kb = _done_card(uid, app_name, signed_bundle, version, install_url)
+        await ui.reset_state(state)
+        await ui.edit_panel(bot, panel, uid, text, kb)
+    except Exception as exc:
+        log.exception("sign flow failed")
+        error = str(exc).strip() or exc.__class__.__name__
+        text, kb = _fail_card(uid, stage_key, error[:500])
+        await ui.reset_state(state)
+        await ui.edit_panel(bot, panel, uid, text, kb)
+
+
+@router.message(StateFilter(SignFlow.ipa))
+async def on_ipa_non_document(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    panel = await ui.get_panel(state)
+    error = _cross(uid, "sign_bad_ipa")
+    panel = await ui.edit_panel(
+        message.bot, panel, uid, _ipa_ask_text(uid, error), _ipa_kb(uid)
+    )
+    await ui.set_panel(state, panel)

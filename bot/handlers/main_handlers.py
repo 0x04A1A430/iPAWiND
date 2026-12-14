@@ -1,57 +1,147 @@
-from aiogram import types
-from aiogram.dispatcher import FSMContext
-from aiogram.dispatcher.filters import ChatTypeFilter
+"""Main menu, language switch, help and /cancel."""
 
-from bot import buttons, strings
-from bot.loader import dp, cursor, conn
+from __future__ import annotations
 
+import logging
 
-@dp.message_handler(ChatTypeFilter("private"), commands=["start"], state='*')
-async def send_start(message: types.Message):
-    lang = cursor.execute(f"SELECT lang FROM UsersLangs WHERE id={message.from_user.id}").fetchone()
-    if not lang:
-        if message.from_user.language_code not in {'uk', 'en', 'ru', 'fa'}:
-            return await message.reply("Choose language bellow: ", reply_markup=buttons.lang_btns)
-        cursor.execute(f"INSERT INTO UsersLangs VALUES ({message.from_user.id}, '{message.from_user.language_code}');")
-        conn.commit()
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
-    main_btns = buttons.get_menu(message.from_user.id)
-    await message.reply(strings.get("start_choice", message.from_user.id), reply_markup=main_btns)
+from bot import db, strings, ui
 
+log = logging.getLogger(__name__)
 
-@dp.message_handler(commands=["lang"], state='*')
-async def choose_language(message: types.Message):
-    await message.reply(strings.get("lang_choice", message.from_user.id), reply_markup=buttons.lang_btns)
+router = Router(name="main")
+
+LANGS: tuple[tuple[str, str], ...] = (("en", "lang_en"), ("ru", "lang_ru"))
 
 
-@dp.callback_query_handler(lambda c: c.data.startswith("selectlang"), state='*')
-async def set_lang(call: types.CallbackQuery):
-    lang_to_set = call.data.split()[1]
-    try:
-        cursor.execute(f'INSERT INTO UsersLangs VALUES ({call.from_user.id}, "{lang_to_set}")')
-        conn.commit()
-    except:
-        cursor.execute(f'UPDATE UsersLangs SET lang="{lang_to_set}" WHERE id={call.from_user.id}')
-        conn.commit()
-    else:
-        main_btns = buttons.get_menu(call.from_user.id)
-        await call.message.edit_text(strings.get("start_choice", call.from_user.id), reply_markup=main_btns)
-    await call.answer(strings.get("lang_changed", call.from_user.id))
+def main_text(uid: int) -> str:
+    return (
+        f"<b>{ui.emoji('bolt', '⚡')} {ui.h(strings.get('menu_title', uid))}</b>\n"
+        f"<blockquote>{ui.h(strings.get('menu_subtitle', uid))}</blockquote>"
+    )
 
 
-@dp.callback_query_handler(lambda c: c.data == "back_start", state='*')
-async def back_to_start(call: types.CallbackQuery):
-    main_btns = buttons.get_menu(call.from_user.id)
-    await call.message.edit_text(strings.get("start_choice", call.from_user.id), reply_markup=main_btns)
+def main_keyboard(uid: int) -> InlineKeyboardMarkup:
+    return ui.markup(
+        [
+            ui.btn(strings.get("btn_sign", uid), "sign:list", style=ui.STYLE_PRIMARY, icon="memo"),
+            ui.btn(strings.get("btn_add_cert", uid), "cert:add", style=ui.STYLE_SUCCESS, icon="plus"),
+        ],
+        [
+            ui.btn(strings.get("btn_check_cert", uid), "cert:check", icon="test"),
+            ui.btn(strings.get("btn_my_certs", uid), "cert:list", icon="folder"),
+        ],
+        [
+            ui.btn(strings.get("btn_language", uid), "lang:menu", icon="globe"),
+            ui.btn(strings.get("btn_info", uid), "menu:help", icon="info"),
+        ],
+    )
 
 
-users_cancel = {}
-@dp.message_handler(state='*', commands='cancel')
-async def cancel_handler(message: types.Message, state: FSMContext):
-    user_id = message.from_user.id
-    await state.finish()
-    users_cancel[user_id] = True
+def help_text(uid: int) -> str:
+    return (
+        f"<b>{ui.emoji('info', 'ℹ️')} {ui.h(strings.get('help_title', uid))}</b>\n"
+        f"<blockquote>{ui.h(strings.get('help_body', uid))}</blockquote>"
+    )
 
-    main_btns = buttons.get_menu(user_id)
 
-    await message.reply(strings.get("cancel", message.from_user.id), reply_markup=main_btns)
+def lang_text(uid: int) -> str:
+    return f"<b>{ui.emoji('globe', '🌐')} {ui.h(strings.get('lang_title', uid))}</b>"
+
+
+def lang_keyboard(uid: int) -> InlineKeyboardMarkup:
+    current = db.get_lang(uid)
+    rows = []
+    for code, key in LANGS:
+        style = ui.STYLE_PRIMARY if code == current else None
+        rows.append([ui.btn(strings.get(key, uid), f"lang:set:{code}", style=style, icon="globe")])
+    rows.append([ui.btn(strings.get("btn_back", uid), "menu:back", icon="back")])
+    return ui.markup(*rows)
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+
+
+@router.message(CommandStart(), StateFilter("*"))
+@router.message(Command("menu"), StateFilter("*"))
+async def cmd_menu(message: Message, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = message.from_user.id
+    await message.answer(main_text(uid), reply_markup=main_keyboard(uid))
+
+
+@router.message(Command("help"), StateFilter("*"))
+async def cmd_help(message: Message, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = message.from_user.id
+    await message.answer(
+        help_text(uid),
+        reply_markup=ui.markup([ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")]),
+    )
+
+
+@router.message(Command("lang"), StateFilter("*"))
+async def cmd_lang(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    await message.answer(lang_text(uid), reply_markup=lang_keyboard(uid))
+
+
+@router.message(Command("cancel"), StateFilter("*"))
+async def cmd_cancel(message: Message, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = message.from_user.id
+    await message.answer(main_text(uid), reply_markup=main_keyboard(uid))
+
+
+# --------------------------------------------------------------------------- #
+# Callbacks
+# --------------------------------------------------------------------------- #
+
+
+@router.callback_query(F.data.in_({"menu:main", "menu:back"}), StateFilter("*"))
+async def cb_menu(call: CallbackQuery, state: FSMContext) -> None:
+    await ui.reset_state(state)
+    uid = call.from_user.id
+    await ui.show_callback(call, main_text(uid), main_keyboard(uid))
+
+
+@router.callback_query(F.data == "menu:help", StateFilter("*"))
+async def cb_help(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    await ui.show_callback(
+        call,
+        help_text(uid),
+        ui.markup([ui.btn(strings.get("btn_menu", uid), "menu:main", icon="back")]),
+    )
+
+
+@router.callback_query(F.data == "lang:menu", StateFilter("*"))
+async def cb_lang_menu(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    await ui.show_callback(call, lang_text(uid), lang_keyboard(uid))
+
+
+@router.callback_query(F.data.startswith("lang:set:"), StateFilter("*"))
+async def cb_lang_set(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    code = (call.data or "").split(":", 2)[2]
+    codes = {c for c, _ in LANGS}
+    if code not in codes:
+        await ui.show_callback(
+            call, lang_text(uid), lang_keyboard(uid), toast=strings.get("lang_bad", uid)
+        )
+        return
+    db.set_lang(uid, code)
+    await ui.reset_state(state)
+    await ui.show_callback(
+        call,
+        main_text(uid),
+        main_keyboard(uid),
+        toast=strings.get("lang_changed", uid),
+    )
