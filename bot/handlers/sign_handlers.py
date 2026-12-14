@@ -5,13 +5,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
+import time
 import uuid
 from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    Message,
+)
 
 from bot import config, db, services, storage, strings, ui
 from bot.states import SignFlow
@@ -363,6 +371,119 @@ async def on_bundle_id_non_text(message: Message, state: FSMContext) -> None:
 # IPA upload + signing
 # --------------------------------------------------------------------------- #
 
+_DRAFT_BAR_LEN = 14
+_DRAFT_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+# 10 distinct signing statuses; each signing shows 3-4 random ones in sequence.
+_DRAFT_STAGES: dict[str, list[str]] = {
+    "ru": [
+        "проверяем подпись ipa…",
+        "распаковываем архив приложения…",
+        "читаем сертификат разработчика…",
+        "проверяем профиль provision…",
+        "определяем bundle id…",
+        "подписываем бинарник приложения…",
+        "подписываем вложенные фреймворки…",
+        "пересобираем архив ipa…",
+        "проверяем целостность подписи…",
+        "готовим установочную страницу…",
+    ],
+    "en": [
+        "verifying ipa signature…",
+        "unpacking application archive…",
+        "reading developer certificate…",
+        "checking provisioning profile…",
+        "resolving bundle id…",
+        "signing application binary…",
+        "signing embedded frameworks…",
+        "repackaging ipa archive…",
+        "verifying signature integrity…",
+        "preparing install page…",
+    ],
+}
+
+
+def _pick_draft_stages(uid: int) -> list[str]:
+    lang = (db.get_lang(uid) or "en").lower()
+    stages = _DRAFT_STAGES.get(lang, _DRAFT_STAGES["en"])
+    rng = secrets.SystemRandom()
+    return rng.sample(stages, rng.randint(3, 4))
+
+
+def _draft_text(uid: int, filename: str, elapsed: float, frame: int, status: str) -> str:
+    name = ui.h(filename[:64] or "app.ipa")
+    ratio = min(0.95, elapsed / max(config.SIGN_MIN_SECONDS, 0.1))
+    filled = int(ratio * _DRAFT_BAR_LEN)
+    bar = "█" * filled + "░" * (_DRAFT_BAR_LEN - filled)
+    spinner = _DRAFT_FRAMES[frame % len(_DRAFT_FRAMES)]
+    return (
+        f"<b>{ui.emoji('bolt', '⚡')} {ui.h(status)}</b>\n"
+        f"<blockquote>{name}</blockquote>\n"
+        f"<code>{spinner} {bar} {int(ratio * 100)}%</code>"
+    )
+
+
+async def _sign_with_draft(
+    bot, uid: int, filename: str, coro, is_private: bool
+):
+    """Run signing and stream sendMessageDraft in private chats.
+
+    The signing stage is kept visible for at least SIGN_MIN_SECONDS so the
+    draft animation can be seen even when zsign finishes almost instantly.
+    Three or four random statuses from _DRAFT_STAGES are shown per signing.
+    """
+    started = time.monotonic()
+    task = asyncio.create_task(coro)
+    if not is_private:
+        return await task
+
+    draft_id = secrets.randbelow(2**31 - 1) + 1
+    stages = _pick_draft_stages(uid)
+    slot = max(config.SIGN_MIN_SECONDS, 0.1) / len(stages)
+    frame = 0
+    draft_ok = True
+    try:
+        while True:
+            elapsed = time.monotonic() - started
+            if task.done() and elapsed >= config.SIGN_MIN_SECONDS:
+                break
+            if draft_ok:
+                stage_idx = min(len(stages) - 1, int(elapsed / slot))
+                try:
+                    await bot.send_message_draft(
+                        chat_id=uid,
+                        draft_id=draft_id,
+                        text=_draft_text(
+                            uid, filename, elapsed, frame, stages[stage_idx]
+                        ),
+                        parse_mode="HTML",
+                    )
+                except Exception as exc:  # noqa: BLE001 - draft is best-effort
+                    draft_ok = False
+                    log.debug("sendMessageDraft failed: %s", exc)
+            frame += 1
+            if task.done():
+                remaining = config.SIGN_MIN_SECONDS - (time.monotonic() - started)
+                await asyncio.sleep(max(0.05, min(0.5, remaining)))
+            else:
+                await asyncio.sleep(0.7)
+        return await task
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+
+
+async def _delete_panel(bot, panel: dict | None) -> None:
+    if not panel or not panel.get("message_id"):
+        return
+    try:
+        await bot.delete_message(
+            chat_id=int(panel.get("chat_id") or 0),
+            message_id=int(panel["message_id"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup is best-effort
+        log.debug("delete panel failed: %s", exc)
+
 
 @router.message(StateFilter(SignFlow.ipa), F.document)
 async def on_ipa_document(message: Message, state: FSMContext) -> None:
@@ -403,6 +524,7 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
     workdir.mkdir(parents=True, exist_ok=True)
     ipa_path = uploads / f"{uuid.uuid4().hex}.ipa"
     await ui.track_pending(state, ipa_path, workdir)
+    is_private = message.chat.type == "private"
 
     stage_key = "sign_download_failed_title"
     try:
@@ -414,13 +536,19 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
         panel = await ui.edit_panel(bot, panel, uid, _status_text(uid, "sign_signing"), None)
         await ui.set_panel(state, panel)
         bundle_id = _resolve_bundle_id(data)
-        result = await services.sign_ipa(
-            cert.get("p12_path") or "",
-            cert.get("prov_path") or "",
-            cert.get("password") or "",
-            str(ipa_path),
-            bundle_id=bundle_id,
-            workdir=str(workdir),
+        result = await _sign_with_draft(
+            bot,
+            uid,
+            filename,
+            services.sign_ipa(
+                cert.get("p12_path") or "",
+                cert.get("prov_path") or "",
+                cert.get("password") or "",
+                str(ipa_path),
+                bundle_id=bundle_id,
+                workdir=str(workdir),
+            ),
+            is_private,
         )
         if not isinstance(result, dict) or not result.get("ok"):
             raise _FlowError(_error_from_result(result))
@@ -451,13 +579,36 @@ async def on_ipa_document(message: Message, state: FSMContext) -> None:
             use_web_app=(chat_type == "private"),
         )
         await ui.reset_state(state)
-        await ui.edit_panel(bot, panel, uid, text, kb)
+        if is_private:
+            await bot.send_message(
+                chat_id=uid,
+                text=text,
+                parse_mode="HTML",
+                reply_markup=kb,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
+            await _delete_panel(bot, panel)
+        else:
+            await ui.edit_panel(bot, panel, uid, text, kb)
     except Exception as exc:
         log.exception("sign flow failed")
         error = str(exc).strip() or exc.__class__.__name__
         text, kb = _fail_card(uid, stage_key, error[:500])
         await ui.reset_state(state)
-        await ui.edit_panel(bot, panel, uid, text, kb)
+        if is_private:
+            try:
+                await bot.send_message(
+                    chat_id=uid,
+                    text=text,
+                    parse_mode="HTML",
+                    reply_markup=kb,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                )
+            except Exception as send_exc:  # noqa: BLE001 - best-effort card
+                log.debug("send fail card failed: %s", send_exc)
+            await _delete_panel(bot, panel)
+        else:
+            await ui.edit_panel(bot, panel, uid, text, kb)
 
 
 @router.message(StateFilter(SignFlow.ipa))

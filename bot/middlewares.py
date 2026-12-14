@@ -17,23 +17,22 @@ from aiogram.types import (
 log = logging.getLogger(__name__)
 
 REACTION_CUSTOM_EMOJI_ID = "5825794181183836432"
-REACTION_FALLBACK_EMOJI = "👀"
+REACTION_DEFAULT_EMOJI = "👀"
 DELETE_DELAY_SECONDS = 4.0
 
-# Custom-emoji reactions are rejected with REACTION_INVALID unless the bot
-# owner has Telegram Premium (or a Fragment username). Probe once, then fall
-# back to a regular emoji reaction.
+# Custom emoji reactions are only accepted in chats where an admin explicitly
+# allowed them (or when already present on the message); private bot chats
+# don't support them. Probe once for non-private chats, fallback to eyes.
 _custom_reaction_supported: bool | None = None
 
 
 class DeleteUserMessagesMiddleware(BaseMiddleware):
-    """Clean up incoming non-command user messages.
+    """React immediately to incoming non-command messages and delete them later.
 
-    When a user sends a file or writes a non-command message, the bot reacts
-    with a custom emoji (or eyes emoji fallback) and removes the message a few
-    seconds later. Commands (text starting with "/") are kept so the chat
-    history stays usable. In groups the bot may lack permission to react or
-    delete; those errors are ignored.
+    In private chats the bot reacts with the standard eyes emoji (custom emoji
+    reactions are rejected by Telegram there). In groups it tries the custom
+    emoji once and falls back to eyes if the chat doesn't allow it.
+    Commands (text starting with "/") are kept.
     """
 
     def __init__(self) -> None:
@@ -50,8 +49,16 @@ class DeleteUserMessagesMiddleware(BaseMiddleware):
             if not raw_text.lstrip().startswith("/"):
                 bot = data.get("bot")
                 if bot is not None:
+                    # React before running the handler so the reaction is
+                    # instant and never queued behind file download/signing.
+                    await self._set_reaction(
+                        bot=bot,
+                        chat_id=event.chat.id,
+                        message_id=event.message_id,
+                        is_private=event.chat.type == "private",
+                    )
                     task = asyncio.create_task(
-                        self._react_and_delete(
+                        self._delete_later(
                             bot=bot,
                             chat_id=event.chat.id,
                             message_id=event.message_id,
@@ -63,8 +70,21 @@ class DeleteUserMessagesMiddleware(BaseMiddleware):
         return await handler(event, data)
 
     @staticmethod
-    async def _set_reaction(bot: Any, chat_id: int, message_id: int) -> None:
+    async def _set_reaction(
+        bot: Any, chat_id: int, message_id: int, is_private: bool
+    ) -> None:
         global _custom_reaction_supported
+        if is_private:
+            try:
+                await bot.set_message_reaction(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    reaction=[ReactionTypeEmoji(emoji=REACTION_DEFAULT_EMOJI)],
+                )
+            except Exception as exc:  # noqa: BLE001 - reaction is best-effort
+                log.debug("Could not react to message %s: %s", message_id, exc)
+            return
+
         if _custom_reaction_supported is not False:
             try:
                 await bot.set_message_reaction(
@@ -79,21 +99,19 @@ class DeleteUserMessagesMiddleware(BaseMiddleware):
             except Exception as exc:  # noqa: BLE001 - reaction is best-effort
                 _custom_reaction_supported = False
                 log.info("Custom emoji reaction unavailable (%s); using fallback emoji", exc)
+
         try:
             await bot.set_message_reaction(
                 chat_id=chat_id,
                 message_id=message_id,
-                reaction=[ReactionTypeEmoji(emoji=REACTION_FALLBACK_EMOJI)],
+                reaction=[ReactionTypeEmoji(emoji=REACTION_DEFAULT_EMOJI)],
             )
         except Exception as exc:  # noqa: BLE001 - reaction is best-effort
             log.debug("Could not react to message %s: %s", message_id, exc)
 
-    @classmethod
-    async def _react_and_delete(cls, bot: Any, chat_id: int, message_id: int) -> None:
-        await cls._set_reaction(bot, chat_id, message_id)
-
+    @staticmethod
+    async def _delete_later(bot: Any, chat_id: int, message_id: int) -> None:
         await asyncio.sleep(DELETE_DELAY_SECONDS)
-
         try:
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
         except Exception as exc:  # noqa: BLE001 - deletion is best-effort
