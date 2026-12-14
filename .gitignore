@@ -7,3 +7,5 @@ CA-PEM/
 bot.log
 *.log
 node_modules/
+webui/node_modules/
+webui/dist/

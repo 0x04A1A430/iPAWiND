@@ -8,3 +8,5 @@ deploy
 bot.log
 CA-PEM
 node_modules
+webui/node_modules
+webui/dist

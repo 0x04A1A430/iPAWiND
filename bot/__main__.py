@@ -21,9 +21,6 @@ logger = logging.getLogger(__name__)
 
 COMMANDS: list[BotCommand] = [
     BotCommand(command="start", description="Запуск бота"),
-    BotCommand(command="cancel", description="Отменить текущее действие"),
-    BotCommand(command="lang", description="Сменить язык"),
-    BotCommand(command="sign", description="Подписать IPA", is_ephemeral=True),
 ]
 
 

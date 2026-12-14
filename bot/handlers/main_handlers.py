@@ -35,10 +35,6 @@ def main_keyboard(uid: int) -> InlineKeyboardMarkup:
             ui.btn(strings.get("btn_check_cert", uid), "cert:check", icon="test"),
             ui.btn(strings.get("btn_my_certs", uid), "cert:list", icon="folder"),
         ],
-        [
-            ui.btn(strings.get("btn_language", uid), "lang:menu", icon="globe"),
-            ui.btn(strings.get("btn_info", uid), "menu:help", icon="info"),
-        ],
     )
 
 

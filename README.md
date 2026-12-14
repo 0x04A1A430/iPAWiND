@@ -25,7 +25,7 @@ A self-hosted Telegram bot that re-signs `.ipa` files with your own Apple develo
 - **Certificate manager** — upload `.p12` + `.mobileprovision` once, then reuse them. Passwords are validated and never echoed back.
 - **Certificate checker** — validates the `.p12` password, reads the certificate name/expiry, and checks Apple OCSP status (signed / revoked).
 - **Fast local signing** — powered by [zsign](https://github.com/zhlynn/zsign) `v1.1.3`; no Mac or Xcode required.
-- **OTA distribution** — generates an `itms-services://` manifest (`.plist`) and a minimal near-black install page that opens inside Telegram's in-app browser (Web App button) with a direct URL fallback for groups.
+- **OTA distribution** — generates an `itms-services://` manifest (`.plist`) and a near-black install page built with Vue 3 + Vite (tsParticles background, anime.js animations, Lucide icons) that opens inside Telegram's in-app browser (Web App button) with a direct URL fallback for groups.
 - **Local Bot API server** — supports uploads up to 2 GB via `telegram-bot-api`, bypassing the 20 MB cloud limit.
 - **Self-contained storage** — signed builds and install pages live on your own server; no R2 bucket or external shortener required.
 - **Two languages out of the box** — English and Russian (`/lang`).
@@ -39,6 +39,7 @@ A self-hosted Telegram bot that re-signs `.ipa` files with your own Apple develo
 | Signing engine | [zsign 1.1.3](https://github.com/zhlynn/zsign) (Linux x86_64) |
 | Certificate checks | Node.js + `node-forge`, `ocsp` (Apple WWDR CA chain) |
 | Storage | Redis `8.6` (alpine, AOF) + local files served by nginx |
+| Web UI | Vue 3.5, Vite 8, tsParticles 4.6, anime.js 5, Lucide |
 | Runtime | Python 3.14 (slim image), Docker Compose |
 
 ## Quick start (Docker)
@@ -130,13 +131,18 @@ bot/
 ├── strings.py         # en/ru localization
 ├── states.py          # FSM states
 └── handlers/          # main menu, certificates, signing, checks
+webui/                 # Vue 3 + Vite install page
+├── src/App.vue        # card, tsParticles background, anime.js intro
+├── src/style.css      # near-black theme
+├── vite.config.js
+└── package.json
 deploy/
 ├── nginx/default.conf # TLS vhost for sign.* and static /web
 └── init-ca.sh         # local CA bundle bootstrap for the cert checker
 tools/
 ├── zsign              # signing binary (Linux x86_64, v1.1.3)
 └── checker/           # Node.js certificate validator + CA fetcher
-Dockerfile             # multi-stage: Node LTS + python:3.14-slim-trixie
+Dockerfile             # multi-stage: Node LTS (webui + checker) + python:3.14-slim-trixie
 docker-compose.yml     # api + db (redis) + bot + nginx
 ```
 
