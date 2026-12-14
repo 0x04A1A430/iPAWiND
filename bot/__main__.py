@@ -15,9 +15,10 @@ from bot.db import init_db
 from bot.handlers import routers
 from bot.loader import bot, dp
 from bot.middlewares import DeleteUserMessagesMiddleware
-from bot.storage import ensure_dirs
+from bot.storage import cleanup_loop, ensure_dirs
 
 logger = logging.getLogger(__name__)
+_cleanup_task: asyncio.Task | None = None
 
 COMMANDS: list[BotCommand] = [
     BotCommand(command="start", description="Запуск бота"),
@@ -25,6 +26,9 @@ COMMANDS: list[BotCommand] = [
 
 
 async def _on_startup(*args: Any, **kwargs: Any) -> None:
+    global _cleanup_task
+    if _cleanup_task is None or _cleanup_task.done():
+        _cleanup_task = asyncio.create_task(cleanup_loop())
     try:
         await bot.set_my_commands(COMMANDS)
     except TelegramBadRequest as exc:

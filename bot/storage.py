@@ -1,14 +1,21 @@
+import asyncio
 import json
+import logging
 import os
 import plistlib
 import secrets
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 from bot import config
 
+logger = logging.getLogger(__name__)
+
 _WEBUI_DIST = config.BASE_DIR / "webui" / "dist"
+PAGE_TTL_SECONDS = 30 * 60
+_CLEANUP_SUBDIRS = ("i", "plists", "uploads")
 
 
 def ensure_dirs() -> None:
@@ -142,3 +149,37 @@ def publish_signed_ipa(
         "plist_path": str(plist_path),
         "html_path": str(html_path),
     }
+
+
+def cleanup_expired(ttl_seconds: float = PAGE_TTL_SECONDS) -> int:
+    """Delete install pages, plists and signed ipa files older than ttl."""
+    now = time.time()
+    removed = 0
+    for sub in _CLEANUP_SUBDIRS:
+        folder = config.WEB_ROOT / sub
+        if not folder.is_dir():
+            continue
+        for path in folder.iterdir():
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            try:
+                if now - path.stat().st_mtime >= ttl_seconds:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError as exc:
+                logger.debug("cleanup failed for %s: %s", path, exc)
+    return removed
+
+
+async def cleanup_loop(
+    interval_seconds: float = 60.0, ttl_seconds: float = PAGE_TTL_SECONDS
+) -> None:
+    """Periodically remove expired published files (page lifetime <= 30 min)."""
+    while True:
+        try:
+            removed = await asyncio.to_thread(cleanup_expired, ttl_seconds)
+            if removed:
+                logger.info("cleanup removed %s expired file(s)", removed)
+        except Exception:
+            logger.exception("cleanup loop failed")
+        await asyncio.sleep(interval_seconds)

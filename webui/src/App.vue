@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from "vue";
+import { onMounted } from "vue";
 import { ArrowDownToLine } from "@lucide/vue";
 import { tsParticles } from "@tsparticles/engine";
 import { loadSlim } from "@tsparticles/slim";
@@ -10,7 +10,6 @@ const app = {
   appName: raw.appName || "App",
   installUrl: raw.installUrl || "#",
 };
-const hint = ref("");
 
 function reducedMotion() {
   return (
@@ -130,13 +129,7 @@ function externalPageUrl() {
 }
 
 function handoffToSafari() {
-  hint.value = "opening safari…";
   window.location.href = `x-safari-${externalPageUrl()}`;
-  window.setTimeout(() => {
-    if (!document.hidden) {
-      hint.value = "if safari didn't open, tap ··· and choose open in browser";
-    }
-  }, 1500);
 }
 
 function onInstallPress() {
@@ -153,26 +146,18 @@ function onInstallClick(event) {
 
   if (!isIOS()) {
     event.preventDefault();
-    hint.value = "installation is available on iphone / ipad in safari";
     return;
   }
 
   // Telegram Mini App: openLink(id) opens the system browser on iOS.
   if (isTelegramWebApp()) {
     event.preventDefault();
-    hint.value = "opening safari…";
     try {
       window.Telegram.WebApp.openLink(externalPageUrl());
     } catch (err) {
       console.warn("Telegram openLink failed", err);
       handoffToSafari();
-      return;
     }
-    window.setTimeout(() => {
-      if (!document.hidden) {
-        hint.value = "if safari didn't open, tap ··· and choose open in browser";
-      }
-    }, 1500);
     return;
   }
 
@@ -198,7 +183,6 @@ onMounted(async () => {
   try {
     const params = new URLSearchParams(window.location.search);
     if (params.get("auto") === "1" && isIOS() && isRealSafari()) {
-      hint.value = "starting installation…";
       window.setTimeout(() => {
         window.location.href = app.installUrl;
       }, 300);
@@ -233,7 +217,6 @@ onMounted(async () => {
         <ArrowDownToLine :size="17" :stroke-width="2.2" aria-hidden="true" />
         install
       </a>
-      <p v-if="hint" class="hint">{{ hint }}</p>
     </main>
   </div>
 </template>
