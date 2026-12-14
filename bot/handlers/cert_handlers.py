@@ -1,4 +1,4 @@
-﻿"""Certificate management: add (.p12 + password + .mobileprovision), list, view, delete."""
+"""Certificate management: add (.p12 + password + .mobileprovision), list, view, delete."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def _password_kb(uid: int) -> InlineKeyboardMarkup:
 def _step_text(uid: int, n: int, icon_name: str, fallback: str, body_key: str) -> str:
     return (
         f"<b>{ui.emoji(icon_name, fallback)} {ui.h(strings.get('add_title', uid))}</b>"
-        f" Â· {ui.h(strings.get('add_step', uid, n=n))}\n"
+        f" · {ui.h(strings.get('add_step', uid, n=n))}\n"
         f"<blockquote>{strings.get(body_key, uid)}</blockquote>"
     )
 
@@ -65,14 +65,14 @@ def _error_text(uid: int, key: str, error: str) -> str:
     return strings.get(
         key,
         uid,
-        e_cross=ui.emoji("cross", "âŒ"),
+        e_cross=ui.emoji("cross", "❌"),
         error=error,
     )
 
 
 def _render_list(uid: int) -> tuple[str, InlineKeyboardMarkup]:
     certs = db.list_certs(uid)
-    title = f"<b>{ui.emoji('folder', 'ðŸ“')} {ui.h(strings.get('certs_title', uid))}</b>"
+    title = f"<b>{ui.emoji('folder', '📁')} {ui.h(strings.get('certs_title', uid))}</b>"
     rows: list[list[InlineKeyboardButton]] = []
     if not certs:
         body = strings.get("certs_empty", uid)
@@ -111,7 +111,7 @@ async def cb_add_cert(call: CallbackQuery, state: FSMContext) -> None:
     await ui.reset_state(state)
     uid = call.from_user.id
     await state.set_state(AddCert.p12)
-    text = _step_text(uid, 1, "lock", "ðŸ”", "add_p12_ask")
+    text = _step_text(uid, 1, "lock", "🔐", "add_p12_ask")
     panel = await ui.show_callback(call, text, _cancel_kb(uid))
     await ui.set_panel(state, panel)
 
@@ -129,7 +129,7 @@ async def cb_add_skip(call: CallbackQuery, state: FSMContext) -> None:
             _expired_kb(uid),
         )
         return
-    text = _step_text(uid, 2, "key", "ðŸ”‘", "add_password_ask")
+    text = _step_text(uid, 2, "key", "🔑", "add_password_ask")
     panel = await ui.show_callback(call, text, None)
     await ui.set_panel(state, panel)
     await _submit_password(call.bot, state, uid, panel, str(p12_path), "")
@@ -143,7 +143,7 @@ async def cb_add_skip(call: CallbackQuery, state: FSMContext) -> None:
 async def _submit_password(bot, state: FSMContext, uid: int, panel, p12_path: str, password: str) -> None:
     """Validate the .p12 with the given password; on success move on to the profile step."""
     panel = await ui.edit_panel(
-        bot, panel, uid, _step_text(uid, 2, "key", "ðŸ”‘", "add_checking"), None
+        bot, panel, uid, _step_text(uid, 2, "key", "🔑", "add_checking"), None
     )
     await ui.set_panel(state, panel)
     try:
@@ -157,10 +157,10 @@ async def _submit_password(bot, state: FSMContext, uid: int, panel, p12_path: st
             or (result or {}).get("error")
             or strings.get("add_cert_invalid_default", uid)
         )
-        text = _step_text(uid, 2, "key", "ðŸ”‘", "add_password_ask") + "\n" + strings.get(
+        text = _step_text(uid, 2, "key", "🔑", "add_password_ask") + "\n" + strings.get(
             "add_cert_invalid",
             uid,
-            e_cross=ui.emoji("cross", "âŒ"),
+            e_cross=ui.emoji("cross", "❌"),
             message=ui.h(message[:300]),
         )
         panel = await ui.edit_panel(bot, panel, uid, text, _password_kb(uid))
@@ -170,7 +170,7 @@ async def _submit_password(bot, state: FSMContext, uid: int, panel, p12_path: st
     name = str(result.get("name") or "").strip()[:64] or Path(p12_path).stem[:64]
     await state.update_data(password=password, name=name)
     await state.set_state(AddCert.prov)
-    text = _step_text(uid, 3, "doc", "ðŸ“„", "add_prov_ask")
+    text = _step_text(uid, 3, "doc", "📄", "add_prov_ask")
     panel = await ui.edit_panel(bot, panel, uid, text, _cancel_kb(uid))
     await ui.set_panel(state, panel)
 
@@ -184,9 +184,9 @@ async def on_p12_document(message: Message, state: FSMContext) -> None:
     panel = await ui.get_panel(state)
     if not filename.lower().endswith(".p12"):
         text = (
-            _step_text(uid, 1, "lock", "ðŸ”", "add_p12_ask")
+            _step_text(uid, 1, "lock", "🔐", "add_p12_ask")
             + "\n"
-            + strings.get("add_bad_p12", uid, e_cross=ui.emoji("cross", "âŒ"))
+            + strings.get("add_bad_p12", uid, e_cross=ui.emoji("cross", "❌"))
         )
         panel = await ui.edit_panel(bot, panel, uid, text, _cancel_kb(uid))
         await ui.set_panel(state, panel)
@@ -194,14 +194,14 @@ async def on_p12_document(message: Message, state: FSMContext) -> None:
 
     dest = _certs_dir(uid) / f"{uuid.uuid4().hex}.p12"
     await ui.track_pending(state, dest)
-    text = _step_text(uid, 1, "lock", "ðŸ”", "add_downloading")
+    text = _step_text(uid, 1, "lock", "🔐", "add_downloading")
     panel = await ui.edit_panel(bot, panel, uid, text, None)
     await ui.set_panel(state, panel)
     try:
         await services.download_document(bot, doc, str(dest))
     except Exception as exc:
         log.exception("p12 download failed")
-        text = _step_text(uid, 1, "lock", "ðŸ”", "add_p12_ask") + "\n" + _error_text(
+        text = _step_text(uid, 1, "lock", "🔐", "add_p12_ask") + "\n" + _error_text(
             uid, "download_failed", _err(exc)
         )
         panel = await ui.edit_panel(bot, panel, uid, text, _cancel_kb(uid))
@@ -210,7 +210,7 @@ async def on_p12_document(message: Message, state: FSMContext) -> None:
 
     await state.update_data(p12_path=str(dest), p12_name=filename[:128])
     await state.set_state(AddCert.password)
-    text = _step_text(uid, 2, "key", "ðŸ”‘", "add_password_ask")
+    text = _step_text(uid, 2, "key", "🔑", "add_password_ask")
     panel = await ui.edit_panel(bot, panel, uid, text, _password_kb(uid))
     await ui.set_panel(state, panel)
 
@@ -220,9 +220,9 @@ async def on_p12_text(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     panel = await ui.get_panel(state)
     text = (
-        _step_text(uid, 1, "lock", "ðŸ”", "add_p12_ask")
+        _step_text(uid, 1, "lock", "🔐", "add_p12_ask")
         + "\n"
-        + strings.get("add_bad_p12", uid, e_cross=ui.emoji("cross", "âŒ"))
+        + strings.get("add_bad_p12", uid, e_cross=ui.emoji("cross", "❌"))
     )
     panel = await ui.edit_panel(message.bot, panel, uid, text, _cancel_kb(uid))
     await ui.set_panel(state, panel)
@@ -249,7 +249,7 @@ async def on_password(message: Message, state: FSMContext) -> None:
 async def on_password_non_text(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     panel = await ui.get_panel(state)
-    text = _step_text(uid, 2, "key", "ðŸ”‘", "add_password_ask")
+    text = _step_text(uid, 2, "key", "🔑", "add_password_ask")
     panel = await ui.edit_panel(message.bot, panel, uid, text, _password_kb(uid))
     await ui.set_panel(state, panel)
 
@@ -264,9 +264,9 @@ async def on_prov_document(message: Message, state: FSMContext) -> None:
     panel = data.get("panel")
     if not filename.lower().endswith(".mobileprovision"):
         text = (
-            _step_text(uid, 3, "doc", "ðŸ“„", "add_prov_ask")
+            _step_text(uid, 3, "doc", "📄", "add_prov_ask")
             + "\n"
-            + strings.get("add_bad_prov", uid, e_cross=ui.emoji("cross", "âŒ"))
+            + strings.get("add_bad_prov", uid, e_cross=ui.emoji("cross", "❌"))
         )
         panel = await ui.edit_panel(bot, panel, uid, text, _cancel_kb(uid))
         await ui.set_panel(state, panel)
@@ -282,14 +282,14 @@ async def on_prov_document(message: Message, state: FSMContext) -> None:
 
     dest = _certs_dir(uid) / f"{uuid.uuid4().hex}.mobileprovision"
     await ui.track_pending(state, dest)
-    text = _step_text(uid, 3, "doc", "ðŸ“„", "add_downloading_prov")
+    text = _step_text(uid, 3, "doc", "📄", "add_downloading_prov")
     panel = await ui.edit_panel(bot, panel, uid, text, None)
     await ui.set_panel(state, panel)
     try:
         await services.download_document(bot, doc, str(dest))
     except Exception as exc:
         log.exception("provision download failed")
-        text = _step_text(uid, 3, "doc", "ðŸ“„", "add_prov_ask") + "\n" + _error_text(
+        text = _step_text(uid, 3, "doc", "📄", "add_prov_ask") + "\n" + _error_text(
             uid, "download_failed", _err(exc)
         )
         panel = await ui.edit_panel(bot, panel, uid, text, _cancel_kb(uid))
@@ -309,7 +309,7 @@ async def on_prov_document(message: Message, state: FSMContext) -> None:
         return
 
     text = (
-        f"<b>{ui.emoji('check', 'âœ…')} {ui.h(strings.get('add_done_title', uid))}</b>\n"
+        f"<b>{ui.emoji('check', '✅')} {ui.h(strings.get('add_done_title', uid))}</b>\n"
         f"<blockquote>{strings.get('add_done_body', uid, name=ui.h(name), cert_id=ui.h(cert_id))}</blockquote>"
     )
     kb = ui.markup(
@@ -325,9 +325,9 @@ async def on_prov_non_document(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     panel = await ui.get_panel(state)
     text = (
-        _step_text(uid, 3, "doc", "ðŸ“„", "add_prov_ask")
+        _step_text(uid, 3, "doc", "📄", "add_prov_ask")
         + "\n"
-        + strings.get("add_bad_prov", uid, e_cross=ui.emoji("cross", "âŒ"))
+        + strings.get("add_bad_prov", uid, e_cross=ui.emoji("cross", "❌"))
     )
     panel = await ui.edit_panel(message.bot, panel, uid, text, _cancel_kb(uid))
     await ui.set_panel(state, panel)
@@ -364,7 +364,7 @@ async def cb_view(call: CallbackQuery) -> None:
         password_state=ui.h(strings.get(state_key, uid)),
     )
     text = (
-        f"<b>{ui.emoji('doc', 'ðŸ“„')} {ui.h(strings.get('cert_view_title', uid))}</b>\n"
+        f"<b>{ui.emoji('doc', '📄')} {ui.h(strings.get('cert_view_title', uid))}</b>\n"
         f"<blockquote>{body}</blockquote>"
     )
     kb = ui.markup(
