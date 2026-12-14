@@ -32,7 +32,7 @@ async function initParticles() {
         background: { color: "transparent" },
         particles: {
           number: { value: 90, density: { enable: true } },
-          color: { value: ["#ffffff", "#b9a8ff", "#7ee8ff"] },
+          color: { value: ["#ffffff", "#d4d4d8", "#8f8f99"] },
           shape: { type: "circle" },
           opacity: {
             value: { min: 0.16, max: 0.62 },
@@ -42,8 +42,8 @@ async function initParticles() {
           links: {
             enable: true,
             distance: 155,
-            color: "#9f8cff",
-            opacity: 0.18,
+            color: "#a1a1aa",
+            opacity: 0.22,
             width: 0.65,
             triangles: { enable: false },
           },
