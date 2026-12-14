@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { onMounted } from "vue";
 import { ArrowDownToLine } from "@lucide/vue";
 import { tsParticles } from "@tsparticles/engine";
@@ -95,6 +95,21 @@ function playIntro() {
   }
 }
 
+function isIOS() {
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua);
+}
+
+function isInAppBrowser() {
+  const ua = navigator.userAgent || "";
+  return (
+    /Telegram/i.test(ua) ||
+    Boolean(window.TelegramWebviewProxy) ||
+    Boolean(window.Telegram && window.Telegram.WebApp) ||
+    !/Safari\//.test(ua)
+  );
+}
+
 function onInstallPress() {
   if (reducedMotion()) return;
   try {
@@ -104,10 +119,34 @@ function onInstallPress() {
   }
 }
 
+function onInstallClick(event) {
+  onInstallPress();
+  // iOS WebViews (including Telegram's in-app browser) swallow itms-services://.
+  // Hop to real Safari via the x-safari-https scheme, then install there.
+  if (isIOS() && isInAppBrowser()) {
+    event.preventDefault();
+    const target = new URL(window.location.href);
+    target.searchParams.set("auto", "1");
+    window.location.href = `x-safari-${target.toString()}`;
+  }
+}
+
 onMounted(async () => {
-  document.title = `${app.appName} - Install`;
+  document.title = `${app.appName} - install`;
   await initParticles();
   playIntro();
+
+  // Opened in Safari after the in-app hand-off: continue the install automatically.
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("auto") === "1" && isIOS() && !isInAppBrowser()) {
+      window.setTimeout(() => {
+        window.location.href = app.installUrl;
+      }, 250);
+    }
+  } catch (err) {
+    console.warn("auto-install failed", err);
+  }
 });
 </script>
 
@@ -123,10 +162,11 @@ onMounted(async () => {
         class="install reveal"
         :href="app.installUrl"
         role="button"
+        @click="onInstallClick"
         @pointerdown="onInstallPress"
       >
         <ArrowDownToLine :size="17" :stroke-width="2.2" aria-hidden="true" />
-        Install
+        install
       </a>
     </main>
   </div>

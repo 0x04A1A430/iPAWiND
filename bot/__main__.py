@@ -1,4 +1,4 @@
-"""Entry point: python -m bot."""
+﻿"""Entry point: python -m bot."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from bot.storage import ensure_dirs
 logger = logging.getLogger(__name__)
 
 COMMANDS: list[BotCommand] = [
-    BotCommand(command="start", description="Запуск бота"),
+    BotCommand(command="start", description="Ð—Ð°Ð¿ÑƒÑÐº Ð±Ð¾Ñ‚Ð°"),
 ]
 
 

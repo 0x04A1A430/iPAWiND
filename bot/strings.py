@@ -1,4 +1,4 @@
-"""Localized bot strings (en/ru).
+﻿"""Localized bot strings (en/ru).
 
 `get(key, user_id=None, **kwargs)` picks the user's language via db.get_lang,
 falls back to English, formats kwargs and returns the key itself if missing.
@@ -303,6 +303,7 @@ def get(key: str, user_id: int | None = None, **kwargs: Any) -> str:
     if text is None:
         log.warning("missing string key: %s", key)
         return key
+    text = text.lower()
     if kwargs:
         try:
             text = text.format(**kwargs)

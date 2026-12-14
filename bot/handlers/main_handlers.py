@@ -1,4 +1,4 @@
-"""Main menu, language switch, help and /cancel."""
+﻿"""Main menu, language switch, help and /cancel."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ LANGS: tuple[tuple[str, str], ...] = (("en", "lang_en"), ("ru", "lang_ru"))
 
 def main_text(uid: int) -> str:
     return (
-        f"<b>{ui.emoji('bolt', '⚡')} {ui.h(strings.get('menu_title', uid))}</b>\n"
+        f"<b>{ui.emoji('bolt', 'âš¡')} {ui.h(strings.get('menu_title', uid))}</b>\n"
         f"<blockquote>{ui.h(strings.get('menu_subtitle', uid))}</blockquote>"
     )
 
@@ -29,7 +29,7 @@ def main_keyboard(uid: int) -> InlineKeyboardMarkup:
     return ui.markup(
         [
             ui.btn(strings.get("btn_sign", uid), "sign:list", style=ui.STYLE_PRIMARY, icon="memo"),
-            ui.btn(strings.get("btn_add_cert", uid), "cert:add", style=ui.STYLE_SUCCESS, icon="plus"),
+            ui.btn(strings.get("btn_add_cert", uid), "cert:add", style=ui.STYLE_SUCCESS, icon="new"),
         ],
         [
             ui.btn(strings.get("btn_check_cert", uid), "cert:check", icon="test"),
@@ -40,13 +40,13 @@ def main_keyboard(uid: int) -> InlineKeyboardMarkup:
 
 def help_text(uid: int) -> str:
     return (
-        f"<b>{ui.emoji('info', 'ℹ️')} {ui.h(strings.get('help_title', uid))}</b>\n"
+        f"<b>{ui.emoji('info', 'â„¹ï¸')} {ui.h(strings.get('help_title', uid))}</b>\n"
         f"<blockquote>{ui.h(strings.get('help_body', uid))}</blockquote>"
     )
 
 
 def lang_text(uid: int) -> str:
-    return f"<b>{ui.emoji('globe', '🌐')} {ui.h(strings.get('lang_title', uid))}</b>"
+    return f"<b>{ui.emoji('globe', 'ðŸŒ')} {ui.h(strings.get('lang_title', uid))}</b>"
 
 
 def lang_keyboard(uid: int) -> InlineKeyboardMarkup:

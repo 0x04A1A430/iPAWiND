@@ -1,4 +1,4 @@
-"""IPA signing flow: pick cert -> options (bundle id) -> send .ipa -> status card."""
+﻿"""IPA signing flow: pick cert -> options (bundle id) -> send .ipa -> status card."""
 
 from __future__ import annotations
 
@@ -37,12 +37,12 @@ def _size_label(num_bytes: int | float) -> str:
 
 
 def _cross(uid: int, key: str, **kwargs) -> str:
-    return strings.get(key, uid, e_cross=ui.emoji("cross", "❌"), **kwargs)
+    return strings.get(key, uid, e_cross=ui.emoji("cross", "âŒ"), **kwargs)
 
 
 def _render_pick(uid: int) -> tuple[str, InlineKeyboardMarkup]:
     certs = db.list_certs(uid)
-    title = f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_title', uid))}</b>"
+    title = f"<b>{ui.emoji('memo', 'âœï¸')} {ui.h(strings.get('sign_title', uid))}</b>"
     rows: list[list[InlineKeyboardButton]] = []
     if not certs:
         body = strings.get("sign_no_certs", uid)
@@ -52,7 +52,7 @@ def _render_pick(uid: int) -> tuple[str, InlineKeyboardMarkup]:
                     strings.get("btn_add_cert", uid),
                     "cert:add",
                     style=ui.STYLE_SUCCESS,
-                    icon="plus",
+                    icon="new",
                 )
             ]
         )
@@ -68,7 +68,7 @@ def _render_pick(uid: int) -> tuple[str, InlineKeyboardMarkup]:
                     strings.get("btn_add_cert", uid),
                     "cert:add",
                     style=ui.STYLE_SUCCESS,
-                    icon="plus",
+                    icon="new",
                 )
             ]
         )
@@ -94,7 +94,7 @@ def _render_options(uid: int, cert: dict, data: dict) -> tuple[str, InlineKeyboa
         bundle_mode=_bundle_mode(uid, data),
     )
     text = (
-        f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_options_title', uid))}</b>\n"
+        f"<b>{ui.emoji('memo', 'âœï¸')} {ui.h(strings.get('sign_options_title', uid))}</b>\n"
         f"<blockquote>{body}</blockquote>"
     )
     kb = ui.markup(
@@ -117,7 +117,7 @@ def _bundle_kb(uid: int) -> InlineKeyboardMarkup:
 
 def _bundle_ask_text(uid: int, error: str | None = None) -> str:
     text = (
-        f"<b>{ui.emoji('pencil', '✏️')} {ui.h(strings.get('btn_change_bundle', uid))}</b>\n"
+        f"<b>{ui.emoji('pencil', 'âœï¸')} {ui.h(strings.get('btn_change_bundle', uid))}</b>\n"
         f"<blockquote>{strings.get('sign_bundle_ask', uid)}</blockquote>"
     )
     if error:
@@ -127,7 +127,7 @@ def _bundle_ask_text(uid: int, error: str | None = None) -> str:
 
 def _ipa_ask_text(uid: int, error: str | None = None) -> str:
     text = (
-        f"<b>{ui.emoji('memo', '✍️')} {ui.h(strings.get('sign_title', uid))}</b>\n"
+        f"<b>{ui.emoji('memo', 'âœï¸')} {ui.h(strings.get('sign_title', uid))}</b>\n"
         f"<blockquote>{strings.get('sign_ipa_ask', uid)}</blockquote>"
     )
     if error:
@@ -146,7 +146,7 @@ def _ipa_kb(uid: int) -> InlineKeyboardMarkup:
 
 def _status_text(uid: int, key: str) -> str:
     return (
-        f"<b>{ui.emoji('bolt', '⚡')} {ui.h(strings.get('sign_title', uid))}</b>\n"
+        f"<b>{ui.emoji('bolt', 'âš¡')} {ui.h(strings.get('sign_title', uid))}</b>\n"
         f"<blockquote>{ui.h(strings.get(key, uid))}</blockquote>"
     )
 
@@ -165,10 +165,10 @@ def _done_card(
         app_name=ui.h(app_name),
         bundle_id=ui.h(bundle_id),
         version=ui.h(version),
-        e_check=ui.emoji("check", "✅"),
+        e_check=ui.emoji("check", "âœ…"),
     )
     text = (
-        f"<b>{ui.emoji('check', '✅')} {ui.h(strings.get('sign_done_title', uid))}</b>\n"
+        f"<b>{ui.emoji('check', 'âœ…')} {ui.h(strings.get('sign_done_title', uid))}</b>\n"
         f"<blockquote>{body}</blockquote>"
     )
     install_btn = ui.btn(
@@ -187,10 +187,10 @@ def _done_card(
 
 def _fail_card(uid: int, title_key: str, error: str) -> tuple[str, InlineKeyboardMarkup]:
     body = strings.get(
-        "sign_failed_body", uid, e_cross=ui.emoji("cross", "❌"), error=ui.h(error)
+        "sign_failed_body", uid, e_cross=ui.emoji("cross", "âŒ"), error=ui.h(error)
     )
     text = (
-        f"<b>{ui.emoji('warning', '⚠️')} {ui.h(strings.get(title_key, uid))}</b>\n"
+        f"<b>{ui.emoji('warning', 'âš ï¸')} {ui.h(strings.get(title_key, uid))}</b>\n"
         f"<blockquote>{body}</blockquote>"
     )
     kb = ui.markup(
